@@ -1201,9 +1201,9 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
       </aside>
 
       {/* ========================================================================= */}
-      {/* RIGHT AUTH CANVAS — Crisp Website Grid Canvas + Elevated Login Card       */}
+      {/* RIGHT AUTH CANVAS — Mobile Hero Sheet + Desktop Website Grid Card         */}
       {/* ========================================================================= */}
-      <main className="relative flex flex-col items-center justify-center min-h-screen min-h-[100dvh] px-4 sm:px-8 py-8 sm:py-12 bg-[#F7F9FC]">
+      <main className="relative flex flex-col lg:items-center lg:justify-center min-h-screen min-h-[100dvh] bg-[#F7F9FC] lg:px-8 lg:py-12">
         {/* Crisp Architectural Grid Matching SportsFly Website Hero */}
         <div
           className="absolute inset-0 pointer-events-none"
@@ -1214,443 +1214,466 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
           }}
         />
 
-        {/* Mobile Brand Header (shown only below lg breakpoint) */}
-        <div className="lg:hidden relative z-10 flex items-center gap-2.5 mb-6 select-none">
-          <div className="w-12 h-12 flex items-center justify-center shrink-0 overflow-hidden">
-            <img
-              src="/assets/aistudio/images__1___1__907df591.png"
-              alt="SportsFly Logo"
-              className="w-full h-full object-contain scale-[1.85]"
-            />
-          </div>
-          <span className="text-2xl font-extrabold tracking-tight">
-            <span className="text-[#0B1221]">Sports</span>
-            <span className="text-[#2563EB]">Fly</span>
-          </span>
-        </div>
+        {/* Mobile Midnight-Navy Brand Hero Banner (shown only below lg breakpoint) */}
+        <header className="lg:hidden relative z-10 w-full overflow-hidden bg-gradient-to-br from-[#081028] via-[#0D1A42] to-[#12265E] text-white px-5 pt-[max(1.75rem,env(safe-area-inset-top))] pb-12 select-none">
+          {/* Matching Architectural Grid on Mobile Dark Banner */}
+          <div
+            className="absolute inset-0 pointer-events-none"
+            style={{
+              backgroundImage:
+                'linear-gradient(to right, rgba(255, 255, 255, 0.045) 1px, transparent 1px), linear-gradient(to bottom, rgba(255, 255, 255, 0.045) 1px, transparent 1px)',
+              backgroundSize: '32px 32px',
+            }}
+          />
+          <div className="absolute -top-16 -right-16 w-52 h-52 rounded-full bg-[#2563EB]/25 blur-[64px] pointer-events-none" />
+          <div className="absolute -bottom-16 -left-12 w-44 h-44 rounded-full bg-[#4F46E5]/20 blur-[56px] pointer-events-none" />
 
-        {/* Centered White Login Card */}
-        <div className="relative z-10 w-full max-w-[440px] bg-white rounded-2xl p-6 sm:p-9 shadow-[0_20px_50px_-12px_rgba(15,23,42,0.08)] border border-slate-200/80">
-          {/* Card Header */}
-          <div className="mb-6 text-left">
-            <h2 className="text-[22px] sm:text-2xl font-extrabold text-[#0B1221] tracking-tight">
-              {is2FAStepActive
-                ? 'İki Faktörlü Doğrulama'
-                : loginType === 'integration'
-                ? 'Entegrasyon Girişi'
-                : 'Hesabınıza giriş yapın'}
-            </h2>
-            <p className="text-[13px] text-slate-500 mt-1.5 leading-relaxed">
-              {is2FAStepActive
-                ? twoFactorMethod === 'email'
-                  ? 'Hesap güvenliğiniz için e-posta adresinize gönderilen doğrulama kodunu girin.'
-                  : 'Hesap güvenliğiniz için SMS veya Authenticator kodunu doğrulayın.'
-                : loginType === 'integration'
-                ? 'SportsFly Lab veya kurumsal entegrasyon erişim bilgilerinizle devam edin.'
-                : 'Spor kulübünüzün hesabına erişmek için bilgilerinizi girin.'}
-            </p>
-          </div>
-
-          {/* Loading overlay notification */}
-          {isLoading && (
-            <div className="w-full mb-4 py-3 px-4 rounded-xl bg-blue-50 border border-blue-200 text-blue-800 text-xs flex items-center justify-center gap-2.5">
-              <div className="w-4 h-4 border-2 border-[#2563EB] border-t-transparent rounded-full animate-spin" />
-              <span className="font-bold">{loadingText}</span>
-            </div>
-          )}
-
-          {/* Error notification */}
-          {loginError && (
-            <div className="w-full mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex flex-col gap-2">
-              <div className="flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
-                <span className="font-medium leading-relaxed">{loginError}</span>
+          <div className="relative z-10 max-w-[440px] mx-auto">
+            <div className="flex items-center gap-2.5">
+              <div className="w-11 h-11 flex items-center justify-center shrink-0 overflow-hidden">
+                <img
+                  src="/assets/aistudio/images__1___1__907df591.png"
+                  alt="SportsFly Logo"
+                  className="w-full h-full object-contain scale-[1.85] drop-shadow-[0_4px_12px_rgba(37,99,235,0.4)]"
+                />
               </div>
-              {(loginError.includes('Vercel') || loginError.includes('Alan Adı') || loginError.includes('unauthorized-domain')) && (
-                <div className="flex flex-wrap gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setShowUnauthorizedDomainModal(true)}
-                    className="px-3 py-1.5 rounded-lg bg-white border border-rose-200 hover:bg-rose-100/60 text-rose-800 font-bold text-[11px] cursor-pointer flex items-center gap-1.5 transition-all"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    <span>Yetki Ekleme Adımları</span>
-                  </button>
-                </div>
-              )}
+              <span className="text-[23px] font-extrabold tracking-tight leading-none">
+                <span className="text-white">Sports</span>
+                <span className="text-[#4F86FF]">Fly</span>
+              </span>
             </div>
-          )}
 
-          {/* ========================================================================= */}
-          {/* 🔐 STEP 2: TWO-FACTOR AUTHENTICATION (EMAIL / SMS OTP)                    */}
-          {/* ========================================================================= */}
-          {is2FAStepActive ? (
-            <div className="space-y-4 text-left animate-in fade-in duration-200">
-              <div className="p-3.5 rounded-xl bg-blue-50/80 border border-blue-200 flex items-center justify-between gap-2">
-                <div className="text-xs text-slate-700 leading-relaxed flex items-center gap-2">
-                  {twoFactorMethod === 'email' ? (
-                    <Mail className="w-4 h-4 text-[#2563EB] shrink-0" />
-                  ) : (
-                    <Smartphone className="w-4 h-4 text-[#2563EB] shrink-0" />
-                  )}
-                  <div>
+            <h1 className="mt-4 text-[21px] sm:text-2xl font-extrabold tracking-tight leading-snug text-white">
+              Spor kulübünüzü tek ekrandan yönetin.
+            </h1>
+          </div>
+        </header>
+
+        {/* Auth Card Container (overlaps dark banner cleanly on mobile, centered on desktop) */}
+        <div className="relative z-20 flex-1 lg:flex-none w-full flex flex-col items-center px-4 sm:px-6 lg:px-0 -mt-8 lg:mt-0 pb-[max(1.75rem,env(safe-area-inset-bottom))] lg:pb-0">
+          {/* Centered White Login Card */}
+          <div className="w-full max-w-[440px] bg-white rounded-3xl lg:rounded-2xl px-5 py-6 sm:p-8 lg:p-9 shadow-[0_20px_50px_-12px_rgba(15,23,42,0.12)] lg:shadow-[0_20px_50px_-12px_rgba(15,23,42,0.08)] border border-slate-200/80">
+            {/* Card Header */}
+            <div className="mb-5 sm:mb-6 text-left">
+              <h2 className="text-xl sm:text-2xl font-extrabold text-[#0B1221] tracking-tight">
+                {is2FAStepActive
+                  ? 'İki Faktörlü Doğrulama'
+                  : loginType === 'integration'
+                  ? 'Entegrasyon Girişi'
+                  : 'Hesabınıza giriş yapın'}
+              </h2>
+              <p className="text-[13px] text-slate-500 mt-1 leading-relaxed">
+                {is2FAStepActive
+                  ? twoFactorMethod === 'email'
+                    ? 'Hesap güvenliğiniz için e-posta adresinize gönderilen doğrulama kodunu girin.'
+                    : 'Hesap güvenliğiniz için SMS veya Authenticator kodunu doğrulayın.'
+                  : loginType === 'integration'
+                  ? 'SportsFly Lab veya kurumsal entegrasyon erişim bilgilerinizle devam edin.'
+                  : 'Spor kulübünüzün hesabına erişmek için bilgilerinizi girin.'}
+              </p>
+            </div>
+
+            {/* Loading overlay notification */}
+            {isLoading && (
+              <div className="w-full mb-4 py-3 px-4 rounded-xl bg-blue-50 border border-blue-200 text-blue-800 text-xs flex items-center justify-center gap-2.5">
+                <div className="w-4 h-4 border-2 border-[#2563EB] border-t-transparent rounded-full animate-spin" />
+                <span className="font-bold">{loadingText}</span>
+              </div>
+            )}
+
+            {/* Error notification */}
+            {loginError && (
+              <div className="w-full mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex flex-col gap-2">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
+                  <span className="font-medium leading-relaxed">{loginError}</span>
+                </div>
+                {(loginError.includes('Vercel') || loginError.includes('Alan Adı') || loginError.includes('unauthorized-domain')) && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowUnauthorizedDomainModal(true)}
+                      className="px-3 py-2 rounded-lg bg-white border border-rose-200 hover:bg-rose-100/60 text-rose-800 font-bold text-[11px] cursor-pointer flex items-center gap-1.5 transition-all"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Yetki Ekleme Adımları</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ========================================================================= */}
+            {/* 🔐 STEP 2: TWO-FACTOR AUTHENTICATION (EMAIL / SMS OTP)                    */}
+            {/* ========================================================================= */}
+            {is2FAStepActive ? (
+              <div className="space-y-4 text-left animate-in fade-in duration-200">
+                <div className="p-3.5 rounded-xl bg-blue-50/80 border border-blue-200 flex items-center justify-between gap-2">
+                  <div className="text-xs text-slate-700 leading-relaxed flex items-center gap-2">
                     {twoFactorMethod === 'email' ? (
-                      <>
-                        <span className="font-bold text-slate-900">{maskedEmailDisplay || pendingIdentifier}</span> e-posta adresinize 6 haneli SportsFly doğrulama kodu gönderildi.
-                      </>
+                      <Mail className="w-4 h-4 text-[#2563EB] shrink-0" />
                     ) : (
-                      <>
-                        <span className="font-bold text-slate-900">{maskedPhoneDisplay}</span> numaralı telefonunuza 6 haneli SMS doğrulama kodu gönderildi.
-                      </>
+                      <Smartphone className="w-4 h-4 text-[#2563EB] shrink-0" />
+                    )}
+                    <div>
+                      {twoFactorMethod === 'email' ? (
+                        <>
+                          <span className="font-bold text-slate-900">{maskedEmailDisplay || pendingIdentifier}</span> e-posta adresinize 6 haneli SportsFly doğrulama kodu gönderildi.
+                        </>
+                      ) : (
+                        <>
+                          <span className="font-bold text-slate-900">{maskedPhoneDisplay}</span> numaralı telefonunuza 6 haneli SMS doğrulama kodu gönderildi.
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2.5 py-1 rounded-lg text-xs font-sans tabular-nums font-extrabold shrink-0 ${
+                      smsCountdown <= 20
+                        ? 'bg-rose-100 text-rose-700'
+                        : 'bg-blue-100 text-blue-800'
+                    }`}
+                  >
+                    {String(Math.floor(smsCountdown / 60)).padStart(2, '0')}:
+                    {String(smsCountdown % 60).padStart(2, '0')}
+                  </span>
+                </div>
+
+                {/* Email Dispatch Info Badge for Transparency */}
+                {twoFactorMethod === 'email' && sandboxDelivery && (
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 text-[11px] text-slate-600 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 truncate">
+                      <span className="font-bold text-slate-800">Gönderici:</span>
+                      <span className="text-slate-500 truncate">SportsFly Doğrulama Servisi &lt;noreply@sportsfly.com.tr&gt;</span>
+                    </div>
+                    {sandboxDelivery.smsOtpCode && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const code = sandboxDelivery.smsOtpCode;
+                          if (code && code.length === 6) {
+                            setOtpDigits(code.split(''));
+                          }
+                        }}
+                        className="px-2 py-0.5 rounded-md bg-blue-100 hover:bg-blue-200 text-blue-800 font-extrabold text-[10px] shrink-0 cursor-pointer transition-colors"
+                      >
+                        Kodu Doldur ({sandboxDelivery.smsOtpCode})
+                      </button>
                     )}
                   </div>
-                </div>
-                <span
-                  className={`px-2.5 py-1 rounded-lg text-xs font-sans tabular-nums font-extrabold shrink-0 ${
-                    smsCountdown <= 20
-                      ? 'bg-rose-100 text-rose-700'
-                      : 'bg-blue-100 text-blue-800'
-                  }`}
-                >
-                  {String(Math.floor(smsCountdown / 60)).padStart(2, '0')}:
-                  {String(smsCountdown % 60).padStart(2, '0')}
-                </span>
-              </div>
+                )}
 
-              {/* Email Dispatch Info Badge for Transparency */}
-              {twoFactorMethod === 'email' && sandboxDelivery && (
-                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 text-[11px] text-slate-600 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 truncate">
-                    <span className="font-bold text-slate-800">Gönderici:</span>
-                    <span className="text-slate-500 truncate">SportsFly Doğrulama Servisi &lt;noreply@sportsfly.com.tr&gt;</span>
+                {/* 6-Digit OTP Input Boxes */}
+                <div className="space-y-2">
+                  <label className="block text-xs font-semibold text-[#0B1221]">
+                    {twoFactorMethod === 'email' ? '6 Haneli E-Posta Doğrulama Kodu' : '6 Haneli SMS Doğrulama Kodu'}
+                  </label>
+                  <div className="grid grid-cols-6 gap-1.5 sm:gap-2">
+                    {otpDigits.map((digit, idx) => (
+                      <input
+                        key={idx}
+                        ref={(el) => {
+                          otpInputRefs.current[idx] = el;
+                        }}
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={digit}
+                        onChange={(e) => handleOtpDigitChange(idx, e.target.value)}
+                        onKeyDown={(e) => handleOtpKeyDown(idx, e)}
+                        onPaste={handleOtpPaste}
+                        className="w-full h-12 text-center text-lg font-extrabold font-sans tabular-nums text-[#0B1221] bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:border-[#2563EB] focus:bg-white focus:ring-2 focus:ring-blue-100 transition-all p-0"
+                      />
+                    ))}
                   </div>
-                  {sandboxDelivery.smsOtpCode && (
+                </div>
+
+                {/* Trust Device Checkbox & Resend */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <label className="flex items-center gap-2 cursor-pointer select-none min-h-[36px]">
+                    <input
+                      type="checkbox"
+                      checked={trustThisDevice}
+                      onChange={(e) => setTrustThisDevice(e.target.checked)}
+                      className="w-[18px] h-[18px] sm:w-4 sm:h-4 accent-[#2563EB] rounded border-slate-300 cursor-pointer"
+                    />
+                    <span className="text-xs sm:text-[11px] font-medium text-slate-600">
+                      Bu cihazı 30 gün hatırla
+                    </span>
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      initiateTwoFactorChallenge(pendingLoginRole, pendingIdentifier, twoFactorMethod)
+                    }
+                    className="text-xs sm:text-[11px] font-semibold text-[#1D4ED8] hover:text-[#1E40AF] flex items-center gap-1 cursor-pointer min-h-[36px]"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+                    <span>{twoFactorMethod === 'email' ? 'Tekrar Gönder' : 'Tekrar SMS Gönder'}</span>
+                  </button>
+                </div>
+
+                {/* Verify & Complete Login Buttons */}
+                <div className="pt-2 space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => handleVerifyTwoFactorCode()}
+                    disabled={isLoading}
+                    className="w-full min-h-[48px] py-3 px-6 rounded-xl bg-gradient-to-r from-[#1D4ED8] via-[#2563EB] to-[#3B5BDB] hover:from-[#1E40AF] hover:via-[#1D4ED8] hover:to-[#3730A3] text-white font-bold text-sm tracking-wide transition-all shadow-md shadow-blue-600/20 cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>Doğrula ve Oturumu Aç</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIs2FAStepActive(false);
+                      setLoginError(null);
+                    }}
+                    className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Giriş Ekranına Geri Dön</span>
+                  </button>
+                </div>
+              </div>
+            ) : loginType === 'integration' ? (
+              <IntegrationLoginView
+                onSuccess={() => {
+                  onLoginSuccess({
+                    role: 'Entegrasyon Kullanıcısı',
+                    email: '',
+                    name: 'Entegrasyon Kullanıcısı',
+                  });
+                }}
+                onError={(err) => setLoginError(err)}
+                setIsLoading={setIsLoading}
+                onBack={() => setLoginType('standard')}
+              />
+            ) : (
+              <>
+                {/* 1. Google Girişi */}
+                <button
+                  type="button"
+                  id="btn-google-login"
+                  onClick={handleNativeGooglePopupLogin}
+                  disabled={isLoading}
+                  className="w-full flex items-center justify-center gap-2.5 py-3 sm:py-2.5 px-4 min-h-[48px] sm:min-h-[44px] rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 active:scale-[0.99] text-[#0B1221] font-semibold text-sm transition-all shadow-2xs cursor-pointer disabled:opacity-50 group"
+                >
+                  <svg className="w-[18px] h-[18px] sm:w-4 sm:h-4 shrink-0 transition-transform group-hover:scale-105" viewBox="0 0 24 24">
+                    <path
+                      fill="#4285F4"
+                      d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+                    />
+                  </svg>
+                  <span>Google ile devam et</span>
+                </button>
+
+                {/* Divider */}
+                <div className="w-full flex items-center gap-3 my-4 sm:my-5">
+                  <div className="h-[1px] bg-slate-200 flex-1" />
+                  <span className="text-xs text-slate-400 font-medium">veya</span>
+                  <div className="h-[1px] bg-slate-200 flex-1" />
+                </div>
+
+                {/* 2. Unified Form Fields */}
+                <form onSubmit={handleStandardLogin} className="space-y-4 text-left">
+                  {/* Unified Email or Phone Input */}
+                  <div className="space-y-1.5">
+                    <label htmlFor="login-identifier" className="block text-xs font-semibold text-[#0B1221]">
+                      E-posta veya telefon
+                    </label>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                        <UserIcon className="w-4 h-4" />
+                      </div>
+                      <input
+                        id="login-identifier"
+                        type="text"
+                        autoComplete="username"
+                        value={loginIdentifier}
+                        onChange={(e) => setLoginIdentifier(e.target.value)}
+                        placeholder="ornek@kulup.com veya 05xx xxx xx xx"
+                        className="w-full bg-white border border-slate-200 text-[#0B1221] text-[16px] sm:text-sm rounded-xl pl-10 pr-3.5 py-3 sm:py-2.5 min-h-[48px] sm:min-h-[44px] focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-100 transition-all placeholder:text-slate-400"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  {/* Password Input */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label htmlFor="login-password" className="text-xs font-semibold text-[#0B1221]">
+                        Şifre
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setShowForgotPasswordModal(true)}
+                        className="text-xs font-semibold text-[#1D4ED8] hover:text-[#1E40AF] hover:underline cursor-pointer py-1"
+                      >
+                        Şifremi unuttum
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                        <Lock className="w-4 h-4" />
+                      </div>
+                      <input
+                        id="login-password"
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete="current-password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Şifrenizi girin"
+                        className="w-full bg-white border border-slate-200 text-[#0B1221] text-[16px] sm:text-sm rounded-xl pl-10 pr-12 py-3 sm:py-2.5 min-h-[48px] sm:min-h-[44px] focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-100 transition-all placeholder:text-slate-400"
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        aria-label={showPassword ? 'Şifreyi gizle' : 'Şifreyi göster'}
+                        className="absolute inset-y-0 right-0 w-11 flex items-center justify-center text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+                      >
+                        {showPassword ? <EyeOff className="w-[18px] h-[18px] sm:w-4 sm:h-4" /> : <Eye className="w-[18px] h-[18px] sm:w-4 sm:h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Remember Session Checkbox */}
+                  <label className="flex items-center gap-2.5 cursor-pointer select-none py-1">
+                    <input
+                      type="checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => setRememberMe(e.target.checked)}
+                      className="w-[18px] h-[18px] sm:w-4 sm:h-4 accent-[#2563EB] rounded border-slate-300 cursor-pointer shrink-0"
+                    />
+                    <span className="text-[13px] sm:text-xs font-medium text-slate-600">Oturumu bu cihazda açık tut</span>
+                  </label>
+
+                  {/* Primary Submit CTA */}
+                  <button
+                    type="submit"
+                    disabled={isLoading}
+                    className="w-full min-h-[48px] py-3.5 sm:py-3 px-6 rounded-xl bg-gradient-to-r from-[#1D4ED8] via-[#2563EB] to-[#3B5BDB] hover:from-[#1E40AF] hover:via-[#1D4ED8] hover:to-[#3730A3] active:scale-[0.99] text-white font-bold text-[15px] sm:text-sm tracking-wide transition-all shadow-md shadow-blue-600/20 cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
+                  >
+                    <span>Giriş yap</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+
+                  {/* Marketing Consent Checkbox */}
+                  <label className="flex items-start gap-2.5 cursor-pointer select-none py-1">
+                    <input
+                      type="checkbox"
+                      checked={marketingConsent}
+                      onChange={(e) => setMarketingConsent(e.target.checked)}
+                      className="w-[18px] h-[18px] sm:w-4 sm:h-4 mt-0.5 accent-[#2563EB] rounded border-slate-300 cursor-pointer shrink-0"
+                    />
+                    <span className="text-xs sm:text-[11.5px] leading-snug text-slate-500">
+                      Kampanya, duyuru ve bilgilendirme e-postaları almak istiyorum.
+                    </span>
+                  </label>
+
+                  {/* Legal Acceptance Notice */}
+                  <p className="text-[11px] text-slate-500 leading-relaxed text-center pt-0.5">
+                    Giriş yaparak{' '}
                     <button
                       type="button"
                       onClick={() => {
-                        const code = sandboxDelivery.smsOtpCode;
-                        if (code && code.length === 6) {
-                          setOtpDigits(code.split(''));
-                        }
+                        setActiveLegalModal('kullanim-kosullari');
+                        setLegalSearchQuery('');
                       }}
-                      className="px-2 py-0.5 rounded-md bg-blue-100 hover:bg-blue-200 text-blue-800 font-extrabold text-[10px] shrink-0 cursor-pointer transition-colors"
+                      className="text-slate-700 hover:text-[#1D4ED8] underline underline-offset-2 font-semibold cursor-pointer"
                     >
-                      Kodu Doldur ({sandboxDelivery.smsOtpCode})
+                      Kullanım Koşulları
                     </button>
-                  )}
-                </div>
-              )}
-
-              {/* 6-Digit OTP Input Boxes */}
-              <div className="space-y-2">
-                <label className="block text-xs font-semibold text-[#0B1221]">
-                  {twoFactorMethod === 'email' ? '6 Haneli E-Posta Doğrulama Kodu' : '6 Haneli SMS Doğrulama Kodu'}
-                </label>
-                <div className="grid grid-cols-6 gap-1.5 sm:gap-2">
-                  {otpDigits.map((digit, idx) => (
-                    <input
-                      key={idx}
-                      ref={(el) => {
-                        otpInputRefs.current[idx] = el;
+                    ,{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveLegalModal('kvkk');
+                        setLegalSearchQuery('');
                       }}
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={6}
-                      value={digit}
-                      onChange={(e) => handleOtpDigitChange(idx, e.target.value)}
-                      onKeyDown={(e) => handleOtpKeyDown(idx, e)}
-                      onPaste={handleOtpPaste}
-                      className="w-full h-11 sm:h-12 text-center text-base sm:text-lg font-extrabold font-sans tabular-nums text-[#0B1221] bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:border-[#2563EB] focus:bg-white focus:ring-2 focus:ring-blue-100 transition-all p-0"
-                    />
-                  ))}
+                      className="text-slate-700 hover:text-[#1D4ED8] underline underline-offset-2 font-semibold cursor-pointer"
+                    >
+                      KVKK Aydınlatma Metni
+                    </button>{' '}
+                    ve{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveLegalModal('gizlilik');
+                        setLegalSearchQuery('');
+                      }}
+                      className="text-slate-700 hover:text-[#1D4ED8] underline underline-offset-2 font-semibold cursor-pointer"
+                    >
+                      Gizlilik Politikası
+                    </button>
+                    &apos;nı kabul etmiş olursunuz.
+                  </p>
+                </form>
+
+                {/* Register / Demo Footer Link */}
+                <div className="mt-5 sm:mt-6 pt-4 sm:pt-5 border-t border-slate-100 text-center">
+                  <p className="text-[13px] sm:text-xs text-slate-500 font-medium">
+                    Hesabınız yok mu?{' '}
+                    <button
+                      type="button"
+                      onClick={() => setShowRegisterModal(true)}
+                      className="text-[#1D4ED8] hover:text-[#1E40AF] font-bold hover:underline cursor-pointer py-1"
+                    >
+                      Demo talep edin
+                    </button>
+                  </p>
                 </div>
-              </div>
+              </>
+            )}
+          </div>
 
-              {/* Trust Device Checkbox & Resend */}
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <label className="flex items-center gap-2 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={trustThisDevice}
-                    onChange={(e) => setTrustThisDevice(e.target.checked)}
-                    className="w-4 h-4 accent-[#2563EB] rounded border-slate-300 cursor-pointer"
-                  />
-                  <span className="text-[11px] font-medium text-slate-600">
-                    Bu cihazı 30 gün güvenilir hatırla
-                  </span>
-                </label>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    initiateTwoFactorChallenge(pendingLoginRole, pendingIdentifier, twoFactorMethod)
-                  }
-                  className="text-[11px] font-semibold text-[#1D4ED8] hover:text-[#1E40AF] flex items-center gap-1 cursor-pointer"
-                >
-                  <RefreshCw className="w-3 h-3" />
-                  <span>{twoFactorMethod === 'email' ? 'Tekrar Gönder' : 'Tekrar SMS Gönder'}</span>
-                </button>
-              </div>
-
-              {/* Verify & Complete Login Buttons */}
-              <div className="pt-2 space-y-2">
-                <button
-                  type="button"
-                  onClick={() => handleVerifyTwoFactorCode()}
-                  disabled={isLoading}
-                  className="w-full py-3 px-6 rounded-xl bg-gradient-to-r from-[#1D4ED8] via-[#2563EB] to-[#3B5BDB] hover:from-[#1E40AF] hover:via-[#1D4ED8] hover:to-[#3730A3] text-white font-bold text-sm tracking-wide transition-all shadow-md shadow-blue-600/20 cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
-                >
-                  <ShieldCheck className="w-4 h-4" />
-                  <span>Doğrula ve Oturumu Aç</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIs2FAStepActive(false);
-                    setLoginError(null);
-                  }}
-                  className="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Giriş Ekranına Geri Dön</span>
-                </button>
-              </div>
-            </div>
-          ) : loginType === 'integration' ? (
-            <IntegrationLoginView
-              onSuccess={() => {
-                onLoginSuccess({
-                  role: 'Entegrasyon Kullanıcısı',
-                  email: '',
-                  name: 'Entegrasyon Kullanıcısı',
-                });
-              }}
-              onError={(err) => setLoginError(err)}
-              setIsLoading={setIsLoading}
-              onBack={() => setLoginType('standard')}
-            />
-          ) : (
-            <>
-              {/* 1. Google Girişi */}
+          {/* Quiet Secondary Switch for Integration / Lab Login */}
+          {!is2FAStepActive && (
+            <div className="mt-4 sm:mt-5 flex items-center justify-center">
               <button
                 type="button"
-                id="btn-google-login"
-                onClick={handleNativeGooglePopupLogin}
-                disabled={isLoading}
-                className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 min-h-[44px] rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 text-[#0B1221] font-semibold text-sm transition-all shadow-2xs cursor-pointer disabled:opacity-50 group"
+                onClick={() => {
+                  setLoginError(null);
+                  setLoginType(loginType === 'standard' ? 'integration' : 'standard');
+                }}
+                className="min-h-[44px] px-4 text-xs font-semibold text-slate-500 hover:text-[#1D4ED8] transition-colors cursor-pointer inline-flex items-center gap-1.5"
               >
-                <svg className="w-4 h-4 shrink-0 transition-transform group-hover:scale-105" viewBox="0 0 24 24">
-                  <path
-                    fill="#4285F4"
-                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                  />
-                </svg>
-                <span>Google ile devam et</span>
+                {loginType === 'standard' ? (
+                  <>
+                    <span>Entegrasyon girişi</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </>
+                ) : (
+                  <>
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Standart kulüp girişine dön</span>
+                  </>
+                )}
               </button>
-
-              {/* Divider */}
-              <div className="w-full flex items-center gap-3 my-5">
-                <div className="h-[1px] bg-slate-200 flex-1" />
-                <span className="text-xs text-slate-400 font-medium">veya</span>
-                <div className="h-[1px] bg-slate-200 flex-1" />
-              </div>
-
-              {/* 2. Unified Form Fields */}
-              <form onSubmit={handleStandardLogin} className="space-y-4 text-left">
-                {/* Unified Email or Phone Input */}
-                <div className="space-y-1.5">
-                  <label htmlFor="login-identifier" className="block text-xs font-semibold text-[#0B1221]">
-                    E-posta veya telefon
-                  </label>
-                  <div className="relative">
-                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                      <UserIcon className="w-4 h-4" />
-                    </div>
-                    <input
-                      id="login-identifier"
-                      type="text"
-                      autoComplete="username"
-                      value={loginIdentifier}
-                      onChange={(e) => setLoginIdentifier(e.target.value)}
-                      placeholder="ornek@kulup.com veya 05xx xxx xx xx"
-                      className="w-full bg-white border border-slate-200 text-[#0B1221] text-sm rounded-xl pl-10 pr-3.5 py-2.5 min-h-[44px] focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-100 transition-all placeholder:text-slate-400"
-                      required
-                    />
-                  </div>
-                </div>
-
-                {/* Password Input */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <label htmlFor="login-password" className="text-xs font-semibold text-[#0B1221]">
-                      Şifre
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setShowForgotPasswordModal(true)}
-                      className="text-xs font-semibold text-[#1D4ED8] hover:text-[#1E40AF] hover:underline cursor-pointer"
-                    >
-                      Şifremi unuttum
-                    </button>
-                  </div>
-                  <div className="relative">
-                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                      <Lock className="w-4 h-4" />
-                    </div>
-                    <input
-                      id="login-password"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete="current-password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Şifrenizi girin"
-                      className="w-full bg-white border border-slate-200 text-[#0B1221] text-sm rounded-xl pl-10 pr-10 py-2.5 min-h-[44px] focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-100 transition-all placeholder:text-slate-400"
-                      required
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      aria-label={showPassword ? 'Şifreyi gizle' : 'Şifreyi göster'}
-                      className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Remember Session Checkbox */}
-                <label className="flex items-center gap-2.5 cursor-pointer select-none pt-0.5">
-                  <input
-                    type="checkbox"
-                    checked={rememberMe}
-                    onChange={(e) => setRememberMe(e.target.checked)}
-                    className="w-4 h-4 accent-[#2563EB] rounded border-slate-300 cursor-pointer"
-                  />
-                  <span className="text-xs font-medium text-slate-600">Oturumu bu cihazda açık tut</span>
-                </label>
-
-                {/* Primary Submit CTA */}
-                <button
-                  type="submit"
-                  disabled={isLoading}
-                  className="w-full py-3 px-6 rounded-xl bg-gradient-to-r from-[#1D4ED8] via-[#2563EB] to-[#3B5BDB] hover:from-[#1E40AF] hover:via-[#1D4ED8] hover:to-[#3730A3] active:scale-[0.99] text-white font-bold text-sm tracking-wide transition-all shadow-md shadow-blue-600/20 cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
-                >
-                  <span>Giriş yap</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-
-                {/* Marketing Consent Checkbox */}
-                <label className="flex items-start gap-2.5 cursor-pointer select-none pt-1">
-                  <input
-                    type="checkbox"
-                    checked={marketingConsent}
-                    onChange={(e) => setMarketingConsent(e.target.checked)}
-                    className="w-4 h-4 mt-0.5 accent-[#2563EB] rounded border-slate-300 cursor-pointer shrink-0"
-                  />
-                  <span className="text-[11.5px] leading-snug text-slate-500">
-                    Kampanya, duyuru ve bilgilendirme e-postaları almak istiyorum.
-                  </span>
-                </label>
-
-                {/* Legal Acceptance Notice */}
-                <p className="text-[11px] text-slate-500 leading-relaxed text-center pt-1">
-                  Giriş yaparak{' '}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveLegalModal('kullanim-kosullari');
-                      setLegalSearchQuery('');
-                    }}
-                    className="text-slate-700 hover:text-[#1D4ED8] underline underline-offset-2 font-semibold cursor-pointer"
-                  >
-                    Kullanım Koşulları
-                  </button>
-                  ,{' '}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveLegalModal('kvkk');
-                      setLegalSearchQuery('');
-                    }}
-                    className="text-slate-700 hover:text-[#1D4ED8] underline underline-offset-2 font-semibold cursor-pointer"
-                  >
-                    KVKK Aydınlatma Metni
-                  </button>{' '}
-                  ve{' '}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveLegalModal('gizlilik');
-                      setLegalSearchQuery('');
-                    }}
-                    className="text-slate-700 hover:text-[#1D4ED8] underline underline-offset-2 font-semibold cursor-pointer"
-                  >
-                    Gizlilik Politikası
-                  </button>
-                  &apos;nı kabul etmiş olursunuz.
-                </p>
-              </form>
-
-              {/* Register / Demo Footer Link */}
-              <div className="mt-6 pt-5 border-t border-slate-100 text-center">
-                <p className="text-xs text-slate-500 font-medium">
-                  Hesabınız yok mu?{' '}
-                  <button
-                    type="button"
-                    onClick={() => setShowRegisterModal(true)}
-                    className="text-[#1D4ED8] hover:text-[#1E40AF] font-bold hover:underline cursor-pointer"
-                  >
-                    Demo talep edin
-                  </button>
-                </p>
-              </div>
-            </>
+            </div>
           )}
+
+          {/* Mobile-only footer */}
+          <p className="lg:hidden mt-2 text-[11px] text-slate-400">
+            © 2026 SportsFly
+          </p>
         </div>
-
-        {/* Quiet Secondary Switch for Integration / Lab Login */}
-        {!is2FAStepActive && (
-          <div className="relative z-10 mt-5 flex items-center justify-center">
-            <button
-              type="button"
-              onClick={() => {
-                setLoginError(null);
-                setLoginType(loginType === 'standard' ? 'integration' : 'standard');
-              }}
-              className="text-xs font-semibold text-slate-500 hover:text-[#1D4ED8] transition-colors cursor-pointer inline-flex items-center gap-1.5"
-            >
-              {loginType === 'standard' ? (
-                <>
-                  <span>Entegrasyon girişi</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </>
-              ) : (
-                <>
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Standart kulüp girişine dön</span>
-                </>
-              )}
-            </button>
-          </div>
-        )}
-
-        {/* Mobile-only footer */}
-        <p className="lg:hidden relative z-10 mt-6 text-[11px] text-slate-400">
-          © 2026 SportsFly
-        </p>
       </main>
 
       {/* ========================================================================= */}

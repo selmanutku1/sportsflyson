@@ -124,6 +124,21 @@ export async function downloadCriticalPerformancePDF(
       try {
         const html2canvasModule = await import('html2canvas');
         const html2canvasFn = (html2canvasModule.default || html2canvasModule) as (element: HTMLElement, options?: any) => Promise<HTMLCanvasElement>;
+        const elRect = el.getBoundingClientRect();
+        const linkBoxes = Array.from(el.querySelectorAll('a[href], [data-pdf-link]'))
+          .map((node) => {
+            const url = (node.getAttribute('data-pdf-link') || node.getAttribute('href') || '').trim();
+            const r = node.getBoundingClientRect();
+            return {
+              relX: Math.max(0, r.left - elRect.left),
+              relY: Math.max(0, r.top - elRect.top),
+              relW: r.width,
+              relH: r.height,
+              url,
+            };
+          })
+          .filter((b) => /^https?:\/\//i.test(b.url) && b.relW > 1 && b.relH > 1);
+
         const canvas = await html2canvasFn(el, {
           scale: 2,
           useCORS: true,
@@ -148,6 +163,21 @@ export async function downloadCriticalPerformancePDF(
         const offsetX = (pdfWidth - renderW) / 2;
 
         pdf.addImage(imgData, 'JPEG', offsetX, margin, renderW, renderH);
+
+        if (elRect.width > 0 && elRect.height > 0) {
+          const domScaleX = renderW / elRect.width;
+          const domScaleY = renderH / elRect.height;
+          for (const box of linkBoxes) {
+            pdf.link(
+              offsetX + box.relX * domScaleX,
+              margin + box.relY * domScaleY,
+              box.relW * domScaleX,
+              box.relH * domScaleY,
+              { url: box.url }
+            );
+          }
+        }
+
         pdf.save(fileName);
         return;
       } catch (err) {
@@ -180,6 +210,7 @@ export async function downloadCriticalPerformancePDF(
   doc.setFontSize(13);
   doc.setFont('helvetica', 'bold');
   doc.text('SPORTSFLY LAB — KRITIK PERFORMANS VE GELISIM RAPORU', 12, 11);
+  doc.link(12, 5, 130, 10, { url: 'https://www.sportsfly.com.tr' });
 
   doc.setFontSize(8.5);
   doc.setFont('helvetica', 'normal');
@@ -336,7 +367,8 @@ export async function downloadCriticalPerformancePDF(
   // Footer Note
   doc.setFontSize(7);
   doc.setTextColor(148, 163, 184);
-  doc.text('SportsFly Lab Athletic Performance Platform | Normatif Kaynak: Eurofit & Fleishman Normlari', 12, 285);
+  doc.text('SportsFly Lab Athletic Performance Platform | Normatif Kaynak: Eurofit & Fleishman', 12, 285);
+  doc.link(12, 280, 90, 8, { url: 'https://www.sportsfly.com.tr' });
   doc.text(`Sayfa 1 / 1`, 198, 285, { align: 'right' });
 
   doc.save(fileName);

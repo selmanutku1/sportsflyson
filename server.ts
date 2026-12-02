@@ -275,7 +275,7 @@ function sanitizeAndInspectObject(obj: any): {
 // Apply Rate Limit & WAF to all /api/* routes
 const globalApiLimiter = createRateLimiter({
   windowMs: 60 * 1000,
-  maxRequests: 120,
+  maxRequests: 300,
   scope: 'global-api',
 });
 
@@ -1242,15 +1242,23 @@ app.post('/api/auth/verify-registration-code', (req: Request, res: Response) => 
 });
 
 // SMS Gateway & Credit Status Endpoints
-// Initialize Gemini AI Client
-const geminiClient = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY || process.env.API_KEY || '',
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    },
-  },
-});
+// Lazily initialize Gemini AI Client so server boots cleanly without GEMINI_API_KEY
+let cachedGeminiClient: GoogleGenAI | null = null;
+function getGeminiClient(): GoogleGenAI | null {
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.API_KEY || '').trim();
+  if (!apiKey) return null;
+  if (!cachedGeminiClient) {
+    cachedGeminiClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedGeminiClient;
+}
 
 // ============================================================================
 // SPORTSFLY INTELLIGENCE AI ENGINE (GEMINI PROXIED ROUTE)
@@ -1286,9 +1294,10 @@ Yanıt Kuralları:
 3. Maddeler halinde açık ve okunaklı yaz.
 `;
 
-  if (process.env.GEMINI_API_KEY || process.env.API_KEY) {
+  const aiClient = getGeminiClient();
+  if (aiClient) {
     try {
-      const response = await geminiClient.models.generateContent({
+      const response = await aiClient.models.generateContent({
         model: 'gemini-3.8-flash',
         contents: userPrompt || 'Akademimin bu ayki üye tutma oranı ve terk riski analizini yapar mısın?',
         config: {
@@ -1451,7 +1460,16 @@ Yanıt YALNIZCA geçerli bir JSON nesnesi olmalıdır:
           text: `Bu Excel ekran görüntüsündeki (${fileName}) sporcuları ve tüm ölçüm değerlerini kurallara göre tam oku ve JSON formatında döndür.`,
         };
 
-        const response = await geminiClient.models.generateContent({
+        const ocrClient = getGeminiClient();
+        if (!ocrClient) {
+          res.status(503).json({
+            success: false,
+            error: 'Gemini API anahtarı (GEMINI_API_KEY) yapılandırılmamış.',
+            athletes: [],
+          });
+          return;
+        }
+        const response = await ocrClient.models.generateContent({
           model: 'gemini-3.8-flash',
           contents: { parts: [imagePart, textPart] },
           config: {
@@ -1562,7 +1580,14 @@ Lütfen bu sporcunun fiziksel ve motorik lab test sonuçlarını analiz ederek a
 }
 `;
 
-      const response = await geminiClient.models.generateContent({
+      const labAiClient = getGeminiClient();
+      if (!labAiClient) {
+        res.status(503).json({
+          error: 'Gemini API servisi şu an kullanılamıyor. Yerel analitik motor devrede.',
+        });
+        return;
+      }
+      const response = await labAiClient.models.generateContent({
         model: 'gemini-3.8-flash',
         contents: prompt,
         config: {
@@ -1702,7 +1727,15 @@ Verilen prompt, konu kategorisi ve kulüp adına göre:
       .filter(Boolean)
       .join('\n');
 
-    const response = await geminiClient.models.generateContent({
+    const studioAiClient = getGeminiClient();
+    if (!studioAiClient) {
+      res.status(503).json({
+        success: false,
+        error: 'GEMINI_API_KEY yapılandırılmamış.',
+      });
+      return;
+    }
+    const response = await studioAiClient.models.generateContent({
       model: 'gemini-4-hydrogen',
       contents: userMessage,
       config: {
@@ -2548,7 +2581,7 @@ app.get('/api/demo-requests/stream', (req: Request, res: Response) => {
     items: demoRequestsStore.map(normalizeDemoRequestItem),
     timestamp: Date.now(),
   });
-  res.write(`: connected\n\nevent: sync\ndata: ${initPayload}\n\n`);
+  res.write(`retry: 15000\n: connected\n\nevent: sync\ndata: ${initPayload}\n\n`);
 
   const keepAliveTimer = setInterval(() => {
     try {
@@ -3436,7 +3469,7 @@ app.get('/api/webhooks/sportsfly-lab/stream', (req: Request, res: Response) => {
     totalAthletes: allAthletes.length,
     timestamp: Date.now(),
   });
-  res.write(`retry: 3000\n\nevent: webhook_athletes\ndata: ${initPayload}\n\n`);
+  res.write(`retry: 15000\n\nevent: webhook_athletes\ndata: ${initPayload}\n\n`);
 
   labWebhookSseClients.add(res);
   req.on('close', () => {
@@ -3457,17 +3490,58 @@ app.delete('/api/webhooks/sportsfly-lab', (_req: Request, res: Response) => {
   });
 });
 
-// Vite Middleware integration
+// Vite Middleware & Bundled Dist Serving
 const isProduction = process.env.NODE_ENV === 'production';
 
+function getLatestMtimeMs(targetPath: string): number {
+  try {
+    const stat = fs.statSync(targetPath);
+    if (!stat.isDirectory()) return stat.mtimeMs;
+    let maxMtime = stat.mtimeMs;
+    const entries = fs.readdirSync(targetPath, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === '.git') continue;
+      const childMtime = getLatestMtimeMs(path.join(targetPath, entry.name));
+      if (childMtime > maxMtime) maxMtime = childMtime;
+    }
+    return maxMtime;
+  } catch {
+    return 0;
+  }
+}
+
+function isDistFresh(): boolean {
+  const distPath = path.join(process.cwd(), 'dist');
+  const distIndex = path.join(distPath, 'index.html');
+  try {
+    if (!fs.existsSync(distIndex)) return false;
+    const distMtime = fs.statSync(distIndex).mtimeMs;
+    const newestSourceMtime = Math.max(
+      getLatestMtimeMs(path.join(process.cwd(), 'src')),
+      getLatestMtimeMs(path.join(process.cwd(), 'index.html')),
+      getLatestMtimeMs(path.join(process.cwd(), 'vite.config.ts')),
+      getLatestMtimeMs(path.join(process.cwd(), 'package.json'))
+    );
+    return distMtime >= newestSourceMtime;
+  } catch {
+    return false;
+  }
+}
+
 async function setupServer() {
-  if (!isProduction) {
+  const distPath = path.join(process.cwd(), 'dist');
+  const publicPath = path.join(process.cwd(), 'public');
+  const useBundledDist = isProduction || isDistFresh();
+
+  if (!useBundledDist) {
     let viteMiddleware: ((req: Request, res: Response, next: NextFunction) => void) | null = null;
+    let viteServerInstance: Awaited<ReturnType<typeof createViteServer>> | null = null;
     const vitePromise = createViteServer({
-      server: { middlewareMode: true, hmr: false },
+      server: { middlewareMode: true, hmr: false, ws: false, watch: null },
       appType: 'spa',
     })
       .then((vite) => {
+        viteServerInstance = vite;
         viteMiddleware = vite.middlewares;
         return vite;
       })
@@ -3490,22 +3564,61 @@ async function setupServer() {
         next(err);
       }
     });
-  } else {
-    const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+
+    const server = app.listen(PORT, HOST, () => {
+      console.log(`[SportsFly Hardened Fullstack Server - Dev Middleware] Running on http://localhost:${PORT}`);
     });
+
+    server.on('error', (err) => {
+      console.error('[Server Listen Error]:', err);
+      process.exit(1);
+    });
+
+    const shutdown = () => {
+      server.close(() => {
+        if (viteServerInstance) {
+          viteServerInstance.close().finally(() => process.exit(0));
+        } else {
+          process.exit(0);
+        }
+      });
+    };
+    process.once('SIGTERM', shutdown);
+    process.once('SIGINT', shutdown);
+    return;
   }
 
+  // Serve hashed assets with immutable caching so refreshes do not re-fetch bundles
+  app.use(
+    '/assets',
+    express.static(path.join(distPath, 'assets'), {
+      maxAge: '1y',
+      immutable: true,
+    })
+  );
+  app.use(express.static(distPath, { index: false }));
+  if (fs.existsSync(publicPath)) {
+    app.use(express.static(publicPath, { index: false }));
+  }
+  app.get('*', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(path.join(distPath, 'index.html'));
+  });
+
   const server = app.listen(PORT, HOST, () => {
-    console.log(`[SportsFly Hardened Fullstack Server] Running on http://localhost:${PORT}`);
+    console.log(`[SportsFly Hardened Fullstack Server - Bundled] Running on http://localhost:${PORT}`);
   });
 
   server.on('error', (err) => {
     console.error('[Server Listen Error]:', err);
     process.exit(1);
   });
+
+  const shutdown = () => {
+    server.close(() => process.exit(0));
+  };
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
 }
 
 setupServer();

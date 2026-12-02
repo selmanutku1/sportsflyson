@@ -620,10 +620,10 @@ export function downloadCategorizedKarneExcel(
     ]);
   }
 
-  // Category 9: Branş Uyum Katsayısı & Gelişim Rehberi (Page 4)
+  // Category 9: Performans Katsayısı & Gelişim Rehberi (Page 4)
   masterRows.push([
     'Sayfa 4',
-    '9. Branş Uyumu & Gelişim Rehberi',
+    '9. Performans Katsayısı & Gelişim Rehberi',
     'Branş Referans Skoru',
     safeCell(branchRef.branchTitle),
     '—',
@@ -638,7 +638,7 @@ export function downloadCategorizedKarneExcel(
   branchRef.breakdown.forEach((b) => {
     masterRows.push([
       'Sayfa 4',
-      '9. Branş Uyumu & Gelişim Rehberi',
+      '9. Performans Katsayısı & Gelişim Rehberi',
       'Branş Alt Kırılımı',
       safeCell(b.label),
       '—',
@@ -889,7 +889,7 @@ export function downloadCategorizedKarneExcel(
       `Hedefe Ulaşım: %${c.progressToTarget} · ${c.comparisonStatus}`,
     ]),
     [
-      'Branş Uyumu',
+      'Performans Katsayısı',
       'Genel Katsayı',
       safeCell(branchRef.branchTitle),
       `%${branchRef.scorePercentage}`,
@@ -897,7 +897,7 @@ export function downloadCategorizedKarneExcel(
       safeCell(branchRef.statusLabel),
     ],
     ...branchRef.breakdown.map((b): CellVal[] => [
-      'Branş Uyumu',
+      'Performans Katsayısı',
       'Alt Kırılım',
       safeCell(b.label),
       `%${b.percent}`,
@@ -1016,7 +1016,7 @@ export function downloadBatchCategorizedKarneExcel(
     '18 Yaş Boy Tahmini (cm)',
     'Olgunlaşma Durumu',
     'Genel Skor (%)',
-    'Branş Uyumu (%)',
+    'Performans Katsayısı (%)',
     'Hedefe Ulaştı (Test)',
     'Takip Edilmeli (Test)',
     'Gelişim Göstermeli (Test)',

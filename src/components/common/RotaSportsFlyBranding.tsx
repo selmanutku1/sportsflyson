@@ -42,11 +42,11 @@ export const RotaSportsFlyHeaderBadge: React.FC<RotaSportsFlyHeaderBadgeProps> =
         <>
           {/* 1. Analiz Firması Logosu & İsmi */}
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-full overflow-hidden bg-white p-0.5 border border-sky-400/60 shadow-xs flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full overflow-hidden bg-white border border-sky-400/70 shadow-xs flex items-center justify-center shrink-0">
               <img
                 src={firmLogoUrl || ROTA_PERFORMANS_LOGO_DATA_URL}
                 alt={effectiveFirmName}
-                className="w-full h-full object-contain"
+                className="w-full h-full object-cover scale-[1.18]"
               />
             </div>
             <div className="text-left">
@@ -75,11 +75,12 @@ export const RotaSportsFlyHeaderBadge: React.FC<RotaSportsFlyHeaderBadgeProps> =
       {!hideSportsFly && (
         /* 2. Official SportsFly LAB Badge (Top-Right of all Report Pages) */
         <a
-          href="https://sportsfly.com.tr"
+          href="https://www.sportsfly.com.tr"
           target="_blank"
           rel="noopener noreferrer"
+          data-pdf-link="https://www.sportsfly.com.tr"
           className="flex items-center gap-2 hover:opacity-90 transition-opacity cursor-pointer group"
-          title="SportsFly LAB"
+          title="SportsFly LAB - www.sportsfly.com.tr"
         >
           <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white border border-slate-200/90 flex items-center justify-center shrink-0 shadow-2xs overflow-hidden">
             <img
@@ -123,7 +124,7 @@ export interface RotaSportsFlyFooterBadgeProps {
 
 /**
  * Co-branding footer badge for bottom of A4 reports
- * Links SportsFly to https://sportsfly.com.tr
+ * Links SportsFly to https://www.sportsfly.com.tr
  */
 export const RotaSportsFlyFooterBadge: React.FC<RotaSportsFlyFooterBadgeProps> = ({
   primaryHex = '#0284c7',
@@ -142,11 +143,11 @@ export const RotaSportsFlyFooterBadge: React.FC<RotaSportsFlyFooterBadgeProps> =
         {!hideRota && (
           /* Rota Performans */
           <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-full overflow-hidden bg-white p-0.5 border border-sky-400 shadow-2xs shrink-0 flex items-center justify-center">
+            <div className="w-7 h-7 rounded-full overflow-hidden bg-white border border-sky-400/70 shadow-2xs shrink-0 flex items-center justify-center">
               <img
                 src={firmLogoUrl || ROTA_PERFORMANS_LOGO_DATA_URL}
                 alt={firmName || "Rota Performans"}
-                className="w-full h-full object-contain"
+                className="w-full h-full object-cover scale-[1.18]"
               />
             </div>
             <div>
@@ -174,11 +175,12 @@ export const RotaSportsFlyFooterBadge: React.FC<RotaSportsFlyFooterBadgeProps> =
         {!hideSportsFly && (
           /* Official SportsFly LAB Attribution */
           <a
-            href="https://sportsfly.com.tr"
+            href="https://www.sportsfly.com.tr"
             target="_blank"
             rel="noopener noreferrer"
+            data-pdf-link="https://www.sportsfly.com.tr"
             className="flex items-center gap-2 hover:opacity-80 transition-opacity cursor-pointer"
-            title="SportsFly LAB"
+            title="SportsFly LAB - www.sportsfly.com.tr"
           >
             <div className="w-7 h-7 rounded-lg bg-white border border-slate-200 flex items-center justify-center shrink-0 shadow-2xs overflow-hidden">
               <img

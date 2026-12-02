@@ -761,13 +761,28 @@ export const SportsFlyLabTeamSummaryView: React.FC<SportsFlyLabTeamSummaryViewPr
               </div>
             </div>
 
-            <div className="text-right shrink-0">
-              <div className="text-xs text-slate-500">Ölçülen Kadro</div>
-              <div className="text-2xl font-extrabold text-slate-900 tabular-nums">
-                {analytics.total} Sporcu
-              </div>
-              <div className="text-xs text-slate-500 tabular-nums">
-                {analytics.maleCount} Erkek · {analytics.femaleCount} Kadın
+            <div className="flex flex-col items-end gap-1.5 shrink-0">
+              <a
+                href="https://www.sportsfly.com.tr"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-pdf-link="https://www.sportsfly.com.tr"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 text-white hover:opacity-90 transition-opacity cursor-pointer"
+                title="SportsFly LAB - www.sportsfly.com.tr"
+              >
+                <span className="text-xs font-black tracking-tight">SportsFly</span>
+                <span className="px-1.5 py-0.5 rounded text-[8.5px] font-black uppercase tracking-wider bg-sky-600 text-white">
+                  LAB
+                </span>
+              </a>
+              <div className="text-right">
+                <div className="text-xs text-slate-500">Ölçülen Kadro</div>
+                <div className="text-2xl font-extrabold text-slate-900 tabular-nums">
+                  {analytics.total} Sporcu
+                </div>
+                <div className="text-xs text-slate-500 tabular-nums">
+                  {analytics.maleCount} Erkek · {analytics.femaleCount} Kadın
+                </div>
               </div>
             </div>
           </div>
@@ -1197,9 +1212,20 @@ export const SportsFlyLabTeamSummaryView: React.FC<SportsFlyLabTeamSummaryViewPr
 
           {/* Clean Executive Footer */}
           <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-            <span>
-              {activeClubTitle} · SportsFly Lab Yönetici Özet Raporu
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span>{activeClubTitle}</span>
+              <span aria-hidden="true">·</span>
+              <a
+                href="https://www.sportsfly.com.tr"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-pdf-link="https://www.sportsfly.com.tr"
+                className="font-bold text-slate-700 hover:text-sky-600 transition-colors cursor-pointer"
+                title="SportsFly LAB - www.sportsfly.com.tr"
+              >
+                SportsFly LAB Yönetici Özet Raporu
+              </a>
+            </div>
             <span className="tabular-nums">
               Oluşturulma Tarihi: {todayFormatted} · Toplam {analytics.total} Sporcu
             </span>

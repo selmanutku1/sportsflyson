@@ -222,13 +222,20 @@ export const SporOkuluBasvurulariView: React.FC = () => {
     fetchLiveRequests();
 
     let eventSource: EventSource | null = null;
+    let sseErrorCount = 0;
     try {
       eventSource = new EventSource(resolveApiUrl('/api/demo-requests/stream'));
       eventSource.onopen = () => {
+        sseErrorCount = 0;
         setIsLiveConnected(true);
       };
       eventSource.onerror = () => {
         setIsLiveConnected(false);
+        sseErrorCount += 1;
+        if (sseErrorCount >= 3 && eventSource) {
+          eventSource.close();
+          eventSource = null;
+        }
       };
       eventSource.addEventListener('sync', (evt: MessageEvent) => {
         try {

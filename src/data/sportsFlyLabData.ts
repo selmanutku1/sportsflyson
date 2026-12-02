@@ -327,8 +327,10 @@ const FEMALE_MOTOR_NORMS: Record<string, readonly NormTriplet[]> = {
 };
 
 /**
- * Updates bodyComposition and motorPerformance refLow/refMid/refHigh strictly from the athlete's
- * chronological age and gender (WHO / Eurofit / ACSM normative standards).
+ * Updates bodyComposition and motorPerformance refLow/refMid/refHigh from the athlete's
+ * chronological age, gender, and measured height (WHO / Eurofit / ACSM normative standards).
+ * Weight target & healthy bounds are dynamically derived from the athlete's actual height
+ * using age/gender WHO BMI-for-age norms (BMI * height_m^2) rather than a fixed age-only median.
  */
 export function applyAgeGenderNormsToReport(report: SportsFlyLabReport): void {
   if (!report) return;
@@ -339,10 +341,46 @@ export function applyAgeGenderNormsToReport(report: SportsFlyLabReport): void {
   const motorTable = isFemale ? FEMALE_MOTOR_NORMS : MALE_MOTOR_NORMS;
 
   const heightNorm = interpolateAgeNorm(age, bodyTable.height);
+  const bmiNorm = interpolateAgeNorm(age, bodyTable.bmi);
+
+  const hasReal3rd = Boolean(report.date3 && report.date3 !== '—' && report.date3.trim() !== '');
+  const hasReal2nd = hasRealSecondTestReport(report);
+  const heightRow = Array.isArray(report.bodyComposition)
+    ? report.bodyComposition.find(
+        (r) =>
+          r &&
+          (r.id === 'height' ||
+            (r.name && (r.name.toLowerCase().includes('boy uzunlu') || r.name.toLowerCase() === 'boy')))
+      )
+    : undefined;
+  const measuredHeightCm =
+    heightRow && isLabRowMeasured(heightRow)
+      ? hasReal3rd && heightRow.m3 > 50
+        ? heightRow.m3
+        : hasReal2nd && heightRow.m2 > 50
+        ? heightRow.m2
+        : heightRow.m1 > 50
+        ? heightRow.m1
+        : heightRow.m2 > 50
+        ? heightRow.m2
+        : heightRow.m3 > 50
+        ? heightRow.m3
+        : 0
+      : 0;
 
   if (Array.isArray(report.bodyComposition)) {
     report.bodyComposition.forEach((row) => {
-      if (bodyTable[row.id]) {
+      const isWeightRow =
+        row.id === 'weight' ||
+        Boolean(row.name && (row.name.toLowerCase().includes('vücut ağırlığ') || row.name.toLowerCase() === 'kilo'));
+
+      if (isWeightRow && measuredHeightCm > 50) {
+        const hMeters = measuredHeightCm / 100;
+        const hM2 = hMeters * hMeters;
+        row.refLow = Number((bmiNorm[0] * hM2).toFixed(1));
+        row.refMid = Number((bmiNorm[1] * hM2).toFixed(1));
+        row.refHigh = Number((bmiNorm[2] * hM2).toFixed(1));
+      } else if (bodyTable[row.id]) {
         const [low, mid, high] = interpolateAgeNorm(age, bodyTable[row.id]);
         row.refLow = low;
         row.refMid = mid;
@@ -406,6 +444,46 @@ export function applyAgeGenderNormsToReport(report: SportsFlyLabReport): void {
       }
     });
   }
+}
+
+/**
+ * Non-destructively refreshes height-adjusted body composition norms (weight refLow/refMid/refHigh)
+ * and recalculates SD, percentile, and status for measured body composition rows without altering
+ * persisted m1/m2/m3 measurements or manual expert comments.
+ */
+export function syncHeightAdjustedBodyNorms(report: SportsFlyLabReport): SportsFlyLabReport {
+  if (!report) return report;
+  applyAgeGenderNormsToReport(report);
+  if (Array.isArray(report.bodyComposition)) {
+    report.bodyComposition.forEach((item) => {
+      if (!isLabRowMeasured(item)) return;
+      const activeVal = item.m3 > 0 ? item.m3 : item.m2 > 0 ? item.m2 : item.m1;
+      if (activeVal > 0) {
+        const halfSpan =
+          activeVal >= item.refMid
+            ? Math.max(0.1, (item.refHigh - item.refMid) / 2)
+            : Math.max(0.1, (item.refMid - item.refLow) / 2);
+        item.sd = Number(((activeVal - item.refMid) / halfSpan).toFixed(2));
+        item.percentile = sdToPercentile(item.sd);
+        if (item.id === 'height') {
+          item.status =
+            activeVal > item.refHigh || item.sd > 1.2
+              ? 'uzun'
+              : activeVal < item.refLow || item.sd < -1.5
+              ? 'düşük'
+              : 'normal';
+        } else {
+          item.status =
+            activeVal > item.refHigh || item.sd > 1.35
+              ? 'yüksek'
+              : activeVal < item.refLow || item.sd < -1.5
+              ? 'düşük'
+              : 'normal';
+        }
+      }
+    });
+  }
+  return report;
 }
 
 /**
@@ -926,7 +1004,7 @@ export const EMPTY_LAB_REPORT_TEMPLATE: SportsFlyLabReport = {
   ],
   groupInfo: {
     groupNo: 1,
-    ageRange: '12 Yaş',
+    ageRange: '5 - 18 Yaş',
     groupAthleteCount: 1,
     groupRank: 1,
     totalAthleteCount: 1,
@@ -1151,11 +1229,6 @@ export function applyBrandingToReport(
         }
       : safeReport.somatotype;
 
-  const cleanedExpertComment =
-    !safeReport.expertComment || isStaleExpertComment(safeReport.expertComment, safeReport)
-      ? generateAthleteInterpretiveExpertComment(safeReport)
-      : safeReport.expertComment;
-
   const cleanedScoreHistory = {
     ...safeReport.scoreHistory,
     p3Date: '—',
@@ -1192,10 +1265,15 @@ export function applyBrandingToReport(
     ipsativeTargets: cleanedIpsative,
     cardio: cleanedCardio,
     somatotype: cleanedSomatotype,
-    expertComment: cleanedExpertComment,
   };
 
   ensureDataConsistency(finalReport);
+  if (
+    !finalReport.expertComment ||
+    (!finalReport.isManualExpertComment && isStaleExpertComment(finalReport.expertComment, finalReport))
+  ) {
+    finalReport.expertComment = generateAthleteInterpretiveExpertComment(finalReport);
+  }
   return finalReport;
 }
 
@@ -1203,7 +1281,10 @@ export function applyBrandingToReport(
  * Dynamically recalculates group averages, athlete counts, and group rankings
  * across all athletes in the same sport school or group cohort in SportsFly Lab.
  */
-export function recalculateGroupAveragesAndRanks(reports: SportsFlyLabReport[]): SportsFlyLabReport[] {
+export function recalculateGroupAveragesAndRanks(
+  reports: SportsFlyLabReport[],
+  options?: { treatAllAsSingleCohort?: boolean }
+): SportsFlyLabReport[] {
   const validList = (reports || []).filter(Boolean);
   if (validList.length === 0) return [];
 
@@ -1215,11 +1296,15 @@ export function recalculateGroupAveragesAndRanks(reports: SportsFlyLabReport[]):
     return mPcts.length > 0 ? Math.round(mPcts.reduce((a, b) => a + b, 0) / mPcts.length) : 76;
   };
 
+  const treatAllAsSingleCohort = Boolean(options?.treatAllAsSingleCohort);
+
   return validList.map((rep) => {
     const repClub = (rep.clubName || '').trim().toLowerCase();
-    const sameClub = validList.filter(
-      (peer) => (peer.clubName || '').trim().toLowerCase() === repClub
-    );
+    const sameClub = treatAllAsSingleCohort
+      ? validList
+      : validList.filter(
+          (peer) => (peer.clubName || '').trim().toLowerCase() === repClub
+        );
     const peers = sameClub.length > 0 ? sameClub : validList;
     const count = peers.length;
     const repScore = getActiveScore(rep);
@@ -1238,15 +1323,7 @@ export function recalculateGroupAveragesAndRanks(reports: SportsFlyLabReport[]):
         ? Math.max(5, Math.min(97, Math.round(((count - rank + 0.5) / count) * 100)))
         : Math.max(5, Math.min(97, Math.round(repScore)));
 
-    const peerAges = peers
-      .map((p) => Math.floor(Number(p.ageYears) || 0))
-      .filter((a) => a >= 4 && a <= 35);
-    const minPeerAge =
-      peerAges.length > 0 ? Math.min(...peerAges) : Math.floor(Number(rep.ageYears) || 12);
-    const maxPeerAge =
-      peerAges.length > 0 ? Math.max(...peerAges) : minPeerAge;
-    const computedAgeRange =
-      minPeerAge !== maxPeerAge ? `${minPeerAge} - ${maxPeerAge} Yaş` : `${minPeerAge} Yaş`;
+    const computedAgeRange = '5 - 18 Yaş';
 
     return {
       ...rep,
@@ -1496,10 +1573,10 @@ export function getStoredLabArchives(): SportsFlyLabArchivedReport[] {
             activeBranding.schoolName ||
             'SportsFly Spor Okulu';
           const snapshot = item.reportSnapshot
-            ? {
+            ? syncHeightAdjustedBodyNorms({
                 ...item.reportSnapshot,
                 clubName: preservedSchool,
-              }
+              })
             : item.reportSnapshot;
           return {
             ...item,
@@ -3041,9 +3118,10 @@ export function ensureDataConsistency(report: SportsFlyLabReport): void {
   if (!report.groupInfo) {
     const fallbackPct = Math.max(5, Math.min(97, report.scoreHistory.p2Score || report.scoreHistory.p1Score || 50));
     report.groupInfo = {
-      groupNo: 1, ageRange: `${Math.floor(report.ageYears)} Yaş`, groupAthleteCount: 1, groupRank: 1, totalAthleteCount: 1, totalRank: 1, groupAverageScore: 72, groupPositionPercentile: fallbackPct
+      groupNo: 1, ageRange: '5 - 18 Yaş', groupAthleteCount: 1, groupRank: 1, totalAthleteCount: 1, totalRank: 1, groupAverageScore: 72, groupPositionPercentile: fallbackPct
     };
   } else {
+    report.groupInfo.ageRange = '5 - 18 Yaş';
     report.groupInfo.groupAverageScore = report.groupInfo.groupAverageScore || 72;
     if ((report.groupInfo.groupAthleteCount || 1) <= 1) {
       report.groupInfo.groupPositionPercentile = Math.max(5, Math.min(97, report.scoreHistory.p2Score || report.scoreHistory.p1Score || 50));
@@ -3241,9 +3319,9 @@ export function calculateBranchReferenceScore(report: SportsFlyLabReport): Branc
   const scorePercentage = Math.max(15, Math.min(97, Math.round(rawScore)));
 
   let statusLabel = 'Temel Kondisyon Desteği Gerekli';
-  if (scorePercentage >= 88) statusLabel = 'Elit Seviye Branş Uyumu';
-  else if (scorePercentage >= 75) statusLabel = 'Yüksek Branş Uyumu';
-  else if (scorePercentage >= 60) statusLabel = 'Gelişime Açık Branş Uyumu';
+  if (scorePercentage >= 88) statusLabel = 'Elit Seviye Performans';
+  else if (scorePercentage >= 75) statusLabel = 'Yüksek Performans Düzeyi';
+  else if (scorePercentage >= 60) statusLabel = 'Gelişime Açık Performans';
   else if (scorePercentage < 42) statusLabel = 'Kapsamlı Fiziksel Hazırlık Öncelikli';
 
   return {
@@ -3338,6 +3416,8 @@ export function parseFlamingoBalanceScore(val1: unknown, val2?: unknown, val3?: 
   return Math.min(...extractedNumbers);
 }
 
+let batchExcelRowUid = 0;
+
 /**
  * Helper to convert a single flat Excel row into a complete, biomechanically calculated 7-page SportsFlyLabReport.
  */
@@ -3405,7 +3485,8 @@ function buildLabReportFromExcelRow(
   const athleteName = rawName;
 
   const cloned: SportsFlyLabReport = JSON.parse(JSON.stringify(brandedTemplate));
-  cloned.id = `lab-batch-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
+  batchExcelRowUid += 1;
+  cloned.id = `lab-batch-${Date.now()}-${batchExcelRowUid}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
   cloned.athleteName = athleteName;
   cloned.athleteCode = String(
     sanitizeSpreadsheetCell(
@@ -3489,9 +3570,9 @@ function buildLabReportFromExcelRow(
   }
 
   const rawDate1 = findVal(
-    ['Olcum_1_Tarihi', 'Olcum_Tarihi', 'Ölçüm Tarihi', '1. Ölçüm Tarihi', 'İlk Ölçüm Tarihi', '1. Test Tarihi'],
-    ['olcum1tarihi', 'olcumtarihi', '1olcumtarihi', 'ilkolcumtarihi', 'testtarihi'],
-    ['dogum', 'birth', 'dtarih', 'olcum2', '2olcum', 'olcum3', '3olcum']
+    ['Olcum_1_Tarihi', '1. Ölçüm Tarihi', 'İlk Ölçüm Tarihi', '1. Test Tarihi', 'Tarih 1', 'Date 1', 'Olcum_Tarihi', 'Ölçüm Tarihi', 'Test Tarihi', 'Tarih', 'Date'],
+    ['olcum1tarihi', '1olcumtarihi', 'ilkolcumtarihi', 'tarih1', 'date1', 'olcumtarihi', 'testtarihi', 'tarih', 'date'],
+    ['dogum', 'birth', 'dtarih', 'olcum2', '2olcum', 'olcum3', '3olcum', 'sonolcum', 'gunceltarih', 'tarih2', 'tarih3', 'date2', 'date3']
   );
   const rawDate2 = findVal(
     ['Olcum_2_Tarihi', '2. Ölçüm Tarihi', 'Ara Ölçüm Tarihi', '2. Test Tarihi'],
@@ -3499,14 +3580,21 @@ function buildLabReportFromExcelRow(
     ['dogum', 'birth', 'dtarih', 'olcum1', '1olcum', 'olcum3', '3olcum']
   );
   const rawDate3 = findVal(
-    ['Olcum_3_Tarihi', '3. Ölçüm Tarihi', 'Son Ölçüm Tarihi'],
-    ['olcum3tarihi', '3olcumtarihi', 'sonolcumtarihi'],
+    ['Olcum_3_Tarihi', '3. Ölçüm Tarihi', 'Son Ölçüm Tarihi', '3. Test Tarihi', 'Güncel Tarih'],
+    ['olcum3tarihi', '3olcumtarihi', 'sonolcumtarihi', 'gunceltarih'],
     ['dogum', 'birth', 'dtarih', 'olcum1', '1olcum', 'olcum2', '2olcum']
   );
   const parsedDate1 = rawDate1 ? parseDateString(rawDate1) : '';
-  cloned.date1 = parsedDate1 && parsedDate1 !== cloned.birthDate ? parsedDate1 : (parsedDate1 || new Date().toLocaleDateString('tr-TR'));
+  const parsedDate3 = rawDate3 ? parseDateString(rawDate3) : '';
+  const effectiveDate1 =
+    parsedDate1 && parsedDate1 !== cloned.birthDate
+      ? parsedDate1
+      : parsedDate3 && parsedDate3 !== cloned.birthDate
+      ? parsedDate3
+      : parsedDate1 || new Date().toLocaleDateString('tr-TR');
+  cloned.date1 = effectiveDate1;
   cloned.date2 = rawDate2 ? parseDateString(rawDate2) : '2-4 Ay Arası (Tahmini)';
-  cloned.date3 = rawDate3 ? parseDateString(rawDate3) : '—';
+  cloned.date3 = parsedDate3 && parsedDate3 !== effectiveDate1 ? parsedDate3 : '—';
   cloned.isAiForecast = false;
 
   const hasRawInput = (val: unknown): boolean => {
@@ -3904,6 +3992,9 @@ function buildLabReportFromExcelRow(
     ? Math.round(validPercentiles.reduce((acc, p) => acc + p, 0) / validPercentiles.length)
     : 72;
 
+  cloned.scoreHistory.p1Date = cloned.date1 || '—';
+  cloned.scoreHistory.p2Date = cloned.date2 || '2-4 Ay Arası (Tahmini)';
+  cloned.scoreHistory.p3Date = cloned.date3 || '—';
   cloned.scoreHistory.p1Score = toNum(r.Skor_P1 ?? r.Genel_Performans_Puani, avgMotorPct);
   cloned.scoreHistory.p2Score = toNum(r.Skor_P2, Math.min(96, Math.round(cloned.scoreHistory.p1Score + 6)));
   if (r.Skor_P3 !== undefined && r.Skor_P3 !== '') {
@@ -3929,6 +4020,9 @@ function buildLabReportFromExcelRow(
   let finalRowReport = applyBrandingToReport(cloned, activeBranding);
   finalRowReport.isAiForecast = cloned.isAiForecast;
   ensureDataConsistency(finalRowReport);
+  if (!finalRowReport.isManualExpertComment) {
+    finalRowReport.expertComment = generateAthleteInterpretiveExpertComment(finalRowReport);
+  }
 
   finalRowReport.aiRecommendations = analyzeLabPerformanceMetrics(finalRowReport);
   return finalRowReport;
@@ -4042,8 +4136,8 @@ export const LAB_BATCH_MAPPABLE_FIELDS: LabBatchMappableField[] = [
     category: 'identity',
     categoryLabel: '1. Kimlik & Dönem',
     unit: 'Tarih',
-    description: '1. test dönemi tarihi',
-    aliases: ['Olcum_1_Tarihi', '1. Ölçüm Tarihi', 'İlk Ölçüm Tarihi', 'Tarih 1', 'Date 1', '1. Test Tarihi'],
+    description: '1. test dönemi tarihi (dosyadaki ölçüm tarihi)',
+    aliases: ['Olcum_1_Tarihi', '1. Ölçüm Tarihi', 'İlk Ölçüm Tarihi', 'Tarih 1', 'Date 1', '1. Test Tarihi', 'Olcum_Tarihi', 'Ölçüm Tarihi', 'Test Tarihi', 'Tarih', 'Date'],
   },
   {
     key: 'Olcum_2_Tarihi',
@@ -4061,7 +4155,7 @@ export const LAB_BATCH_MAPPABLE_FIELDS: LabBatchMappableField[] = [
     categoryLabel: '1. Kimlik & Dönem',
     unit: 'Tarih',
     description: 'Güncel / son test dönemi tarihi',
-    aliases: ['Olcum_3_Tarihi', '3. Ölçüm Tarihi', 'Ölçüm Tarihi', 'Son Ölçüm Tarihi', 'Tarih', 'Tarih 3', 'Date', '3. Ölçüm Tarihi (Güncel)', '3. Test Tarihi', 'Güncel Tarih'],
+    aliases: ['Olcum_3_Tarihi', '3. Ölçüm Tarihi', 'Son Ölçüm Tarihi', 'Tarih 3', '3. Ölçüm Tarihi (Güncel)', '3. Test Tarihi', 'Güncel Tarih', 'Ölçüm Tarihi', 'Tarih', 'Date'],
   },
 
   // 2. Beden Kompozisyonu & Antropometri

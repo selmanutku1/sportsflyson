@@ -304,12 +304,39 @@ export async function downloadSporcuDevelopmentPdfReport({
           </span>
         </div>
       </div>
+      <!-- SECTION 4: SportsFly LAB Footer Link -->
+      <div style="margin-top: 14px; padding-top: 10px; border-top: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center;">
+        <a
+          href="https://www.sportsfly.com.tr"
+          data-pdf-link="https://www.sportsfly.com.tr"
+          style="display: inline-flex; align-items: center; gap: 6px; text-decoration: none; font-size: 11px; font-weight: 800; color: #0f172a;"
+        >
+          <span>SportsFly</span>
+          <span style="background: #0284c7; color: #ffffff; font-size: 9px; font-weight: 800; padding: 2px 5px; border-radius: 4px; letter-spacing: 0.5px;">LAB</span>
+        </a>
+      </div>
     </div>
   `;
 
   document.body.appendChild(container);
 
   try {
+    const containerRect = container.getBoundingClientRect();
+    const linkEls = Array.from(container.querySelectorAll('a[href], [data-pdf-link]')) as HTMLElement[];
+    const linkBoxes = linkEls
+      .map((el) => {
+        const url = (el.getAttribute('data-pdf-link') || el.getAttribute('href') || '').trim();
+        const r = el.getBoundingClientRect();
+        return {
+          relX: Math.max(0, r.left - containerRect.left),
+          relY: Math.max(0, r.top - containerRect.top),
+          relW: r.width,
+          relH: r.height,
+          url,
+        };
+      })
+      .filter((b) => /^https?:\/\//i.test(b.url) && b.relW > 1 && b.relH > 1);
+
     const canvas = await toCanvas(container, {
       pixelRatio: 2,
       backgroundColor: '#ffffff',
@@ -327,22 +354,39 @@ export async function downloadSporcuDevelopmentPdfReport({
     const pdfWidth = pdf.internal.pageSize.getWidth();
     const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
     const pageHeight = pdf.internal.pageSize.getHeight();
+    const domToMm = containerRect.width > 0 ? pdfWidth / containerRect.width : pdfWidth / 794;
+
+    const addLinksForPageOffset = (pageTopMm: number) => {
+      for (const box of linkBoxes) {
+        const xMm = box.relX * domToMm;
+        const yAbsMm = box.relY * domToMm;
+        const wMm = box.relW * domToMm;
+        const hMm = box.relH * domToMm;
+        const yOnPageMm = yAbsMm - pageTopMm;
+        if (yOnPageMm + hMm > 0 && yOnPageMm < pageHeight) {
+          pdf.link(xMm, Math.max(0, yOnPageMm), wMm, hMm, { url: box.url });
+        }
+      }
+    };
 
     if (pdfHeight > pageHeight) {
       let heightLeft = pdfHeight;
       let position = 0;
 
       pdf.addImage(imgData, 'JPEG', 0, position, pdfWidth, pdfHeight);
+      addLinksForPageOffset(0);
       heightLeft -= pageHeight;
 
       while (heightLeft > 0) {
         position = heightLeft - pdfHeight;
         pdf.addPage();
         pdf.addImage(imgData, 'JPEG', 0, position, pdfWidth, pdfHeight);
+        addLinksForPageOffset(-position);
         heightLeft -= pageHeight;
       }
     } else {
       pdf.addImage(imgData, 'JPEG', 0, 0, pdfWidth, pdfHeight);
+      addLinksForPageOffset(0);
     }
 
     const cleanName = sporcu.name.replace(/\s+/g, '_');

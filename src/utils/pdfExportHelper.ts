@@ -291,6 +291,14 @@ async function prepareCloneForPdfCapture(
   };
 }
 
+export interface PdfLinkAnnotationRect {
+  xPx: number;
+  yPx: number;
+  wPx: number;
+  hPx: number;
+  url: string;
+}
+
 /**
  * Renders a prepared DOM element to a high-DPI HTMLCanvasElement with multi-tier fallback.
  */
@@ -299,12 +307,18 @@ export async function captureElementToCleanCanvas(
   stageWidthPx: number = 1120,
   enforceFullA4Height: boolean = false,
   pixelRatio: number = 2.5
-): Promise<{ canvas: HTMLCanvasElement; clonedRootHeight: number; blockBreakYsPx: number[] }> {
+): Promise<{
+  canvas: HTMLCanvasElement;
+  clonedRootHeight: number;
+  blockBreakYsPx: number[];
+  linkRects: PdfLinkAnnotationRect[];
+}> {
   const { stageWrapper, clonedRoot, captureWidth, captureHeight, effectiveStageWidthPx } =
     await prepareCloneForPdfCapture(sourceEl, stageWidthPx, enforceFullA4Height);
 
   try {
-    const rootTop = clonedRoot.getBoundingClientRect().top;
+    const rootRect = clonedRoot.getBoundingClientRect();
+    const rootTop = rootRect.top;
     const candidateBreakNodes = Array.from(
       clonedRoot.querySelectorAll(
         '.a4-avoid-break, .rounded-2xl, .rounded-xl, tr, .border-b, .grid > div'
@@ -319,6 +333,29 @@ export async function captureElementToCleanCanvas(
       }
     });
     const blockBreakYsPx = Array.from(breakSet).sort((a, b) => a - b);
+
+    // Collect clickable external links (<a href> and [data-pdf-link]) in DOM coordinates relative to clonedRoot
+    const linkElements = Array.from(
+      clonedRoot.querySelectorAll('a[href], [data-pdf-link]:not(a *)')
+    ) as HTMLElement[];
+    const domLinkBoxes: { relX: number; relY: number; relW: number; relH: number; url: string }[] = [];
+    linkElements.forEach((el) => {
+      const rawUrl = (el.getAttribute('data-pdf-link') || el.getAttribute('href') || '').trim();
+      if (!/^https?:\/\//i.test(rawUrl)) return;
+      const computed = window.getComputedStyle(el);
+      if (computed.display === 'none' || computed.visibility === 'hidden' || computed.opacity === '0') {
+        return;
+      }
+      const r = el.getBoundingClientRect();
+      if (r.width <= 2 || r.height <= 2) return;
+      domLinkBoxes.push({
+        relX: Math.max(0, r.left - rootRect.left),
+        relY: Math.max(0, r.top - rootRect.top),
+        relW: r.width,
+        relH: r.height,
+        url: rawUrl,
+      });
+    });
 
     let canvas: HTMLCanvasElement | null = null;
 
@@ -395,10 +432,21 @@ export async function captureElementToCleanCanvas(
       }
     }
 
+    const scaleX = canvas && captureWidth > 0 ? canvas.width / captureWidth : pixelRatio;
+    const scaleY = canvas && captureHeight > 0 ? canvas.height / captureHeight : pixelRatio;
+    const linkRects: PdfLinkAnnotationRect[] = domLinkBoxes.map((b) => ({
+      xPx: b.relX * scaleX,
+      yPx: b.relY * scaleY,
+      wPx: b.relW * scaleX,
+      hPx: b.relH * scaleY,
+      url: b.url,
+    }));
+
     return {
       canvas,
       clonedRootHeight: captureHeight,
       blockBreakYsPx,
+      linkRects,
     };
   } finally {
     if (stageWrapper.parentNode) {
@@ -452,6 +500,59 @@ function findCleanHorizontalCutRow(
 }
 
 /**
+ * Adds clickable PDF link annotations (/Subtype /Link) on the current jsPDF page
+ * for any DOM links whose canvas-space bounding box overlaps the rendered region.
+ */
+function addSinglePageLinkAnnotations(
+  pdf: jsPDF,
+  linkRects: PdfLinkAnnotationRect[],
+  offsetX: number,
+  offsetY: number,
+  scale: number,
+  pdfWidth: number,
+  pdfHeight: number
+): void {
+  if (!linkRects || linkRects.length === 0) return;
+  for (const rect of linkRects) {
+    const xMm = Math.max(0, offsetX + rect.xPx * scale);
+    const yMm = Math.max(0, offsetY + rect.yPx * scale);
+    const wMm = Math.min(pdfWidth - xMm, rect.wPx * scale);
+    const hMm = Math.min(pdfHeight - yMm, rect.hPx * scale);
+    if (wMm > 0.5 && hMm > 0.5) {
+      pdf.link(xMm, yMm, wMm, hMm, { url: rect.url });
+    }
+  }
+}
+
+function addSliceLinkAnnotations(
+  pdf: jsPDF,
+  linkRects: PdfLinkAnnotationRect[],
+  yOffsetPx: number,
+  sliceHeightPx: number,
+  marginMm: number,
+  pxPerMm: number,
+  usableW: number
+): void {
+  if (!linkRects || linkRects.length === 0 || pxPerMm <= 0) return;
+  const sliceBottomPx = yOffsetPx + sliceHeightPx;
+  for (const rect of linkRects) {
+    const linkTop = rect.yPx;
+    const linkBottom = rect.yPx + rect.hPx;
+    const overlapTop = Math.max(yOffsetPx, linkTop);
+    const overlapBottom = Math.min(sliceBottomPx, linkBottom);
+    if (overlapBottom - overlapTop <= 2) continue;
+
+    const xMm = marginMm + Math.max(0, rect.xPx / pxPerMm);
+    const yMm = marginMm + (overlapTop - yOffsetPx) / pxPerMm;
+    const wMm = Math.min(usableW - (xMm - marginMm), rect.wPx / pxPerMm);
+    const hMm = (overlapBottom - overlapTop) / pxPerMm;
+    if (wMm > 0.5 && hMm > 0.5) {
+      pdf.link(xMm, yMm, wMm, hMm, { url: rect.url });
+    }
+  }
+}
+
+/**
  * Appends a rendered canvas onto a jsPDF A4 portrait document with ZERO aspect-ratio distortion.
  * - Pages within 20% of A4 height scale uniformly (1:1 aspect ratio) to fit cleanly on 1 A4 page.
  * - Taller pages slice cleanly across multiple A4 pages using block boundaries and whitespace row detection.
@@ -461,7 +562,8 @@ function appendCanvasToA4Pdf(
   canvas: HTMLCanvasElement,
   blockBreakYsPx: number[],
   hasExistingPages: boolean,
-  forceSinglePage: boolean = true
+  forceSinglePage: boolean = true,
+  linkRects: PdfLinkAnnotationRect[] = []
 ): number {
   const pdfWidth = pdf.internal.pageSize.getWidth(); // 210 mm
   const pdfHeight = pdf.internal.pageSize.getHeight(); // 297 mm
@@ -479,6 +581,7 @@ function appendCanvasToA4Pdf(
     }
     const imgData = canvas.toDataURL('image/png');
     pdf.addImage(imgData, 'PNG', offsetX, offsetY, renderW, renderH, undefined, 'FAST');
+    addSinglePageLinkAnnotations(pdf, linkRects, offsetX, offsetY, scale, pdfWidth, pdfHeight);
     return 1;
   }
 
@@ -541,6 +644,7 @@ function appendCanvasToA4Pdf(
         pdf.addPage();
       }
       pdf.addImage(sliceImg, 'PNG', marginMm, marginMm, usableW, sliceMmH, undefined, 'FAST');
+      addSliceLinkAnnotations(pdf, linkRects, yOffsetPx, sliceHeightPx, marginMm, pxPerMm, usableW);
       pagesAdded++;
     }
 
@@ -581,8 +685,8 @@ export async function exportReportPagesToA4Pdf(options: {
     }
 
     try {
-      const { canvas, blockBreakYsPx } = await captureElementToCleanCanvas(pageEl, 1120, true, 2.5);
-      addedPages += appendCanvasToA4Pdf(pdf, canvas, blockBreakYsPx, addedPages > 0, true);
+      const { canvas, blockBreakYsPx, linkRects } = await captureElementToCleanCanvas(pageEl, 1120, true, 2.5);
+      addedPages += appendCanvasToA4Pdf(pdf, canvas, blockBreakYsPx, addedPages > 0, true, linkRects);
     } catch (pageErr) {
       console.error(`[PDF Export] Error rendering page "${pageId}":`, pageErr);
     }
@@ -605,7 +709,7 @@ export async function exportContainerToSmartA4Pdf(options: {
 }): Promise<void> {
   const { containerEl, fileName } = options;
 
-  const { canvas, blockBreakYsPx } = await captureElementToCleanCanvas(containerEl, 1120, false, 2.5);
+  const { canvas, blockBreakYsPx, linkRects } = await captureElementToCleanCanvas(containerEl, 1120, false, 2.5);
 
   const pdf = new jsPDF({
     orientation: 'portrait',
@@ -614,7 +718,7 @@ export async function exportContainerToSmartA4Pdf(options: {
     compress: true,
   });
 
-  appendCanvasToA4Pdf(pdf, canvas, blockBreakYsPx, false, false);
+  appendCanvasToA4Pdf(pdf, canvas, blockBreakYsPx, false, false, linkRects);
   pdf.save(fileName);
 }
 
@@ -652,13 +756,14 @@ export class BatchA4PdfBuilder {
       }
 
       try {
-        const { canvas, blockBreakYsPx } = await captureElementToCleanCanvas(pageEl, 1120, true, 2.0);
+        const { canvas, blockBreakYsPx, linkRects } = await captureElementToCleanCanvas(pageEl, 1120, true, 2.0);
         this.addedPages += appendCanvasToA4Pdf(
           this.pdf,
           canvas,
           blockBreakYsPx,
           this.addedPages > 0,
-          true
+          true,
+          linkRects
         );
       } catch (pageErr) {
         console.error(`[Batch PDF] Error capturing page "${pageId}":`, pageErr);
@@ -793,8 +898,8 @@ export async function generateReportPagesToPdfBlob(options: {
     const pageEl = document.getElementById(pageId);
     if (!pageEl) continue;
     try {
-      const { canvas, blockBreakYsPx } = await captureElementToCleanCanvas(pageEl, 1120, true, 2.0);
-      addedPages += appendCanvasToA4Pdf(pdf, canvas, blockBreakYsPx, addedPages > 0, true);
+      const { canvas, blockBreakYsPx, linkRects } = await captureElementToCleanCanvas(pageEl, 1120, true, 2.0);
+      addedPages += appendCanvasToA4Pdf(pdf, canvas, blockBreakYsPx, addedPages > 0, true, linkRects);
     } catch (err) {
       console.error(`[PDF Blob] Error capturing page ${pageId}:`, err);
     }
@@ -970,7 +1075,8 @@ function appendCanvasToMobileA4Pdf(
   blockBreakYsPx: number[],
   hasExistingPages: boolean,
   forceSinglePage: boolean = true,
-  jpegQuality: number = 0.86
+  jpegQuality: number = 0.86,
+  linkRects: PdfLinkAnnotationRect[] = []
 ): number {
   const pdfWidth = pdf.internal.pageSize.getWidth(); // 210 mm
   const pdfHeight = pdf.internal.pageSize.getHeight(); // 297 mm
@@ -987,6 +1093,7 @@ function appendCanvasToMobileA4Pdf(
     }
     const imgData = canvasToOpaqueJpegDataUrl(canvas, jpegQuality);
     pdf.addImage(imgData, 'JPEG', offsetX, offsetY, renderW, renderH, undefined, 'MEDIUM');
+    addSinglePageLinkAnnotations(pdf, linkRects, offsetX, offsetY, scale, pdfWidth, pdfHeight);
     return 1;
   }
 
@@ -1047,6 +1154,7 @@ function appendCanvasToMobileA4Pdf(
         pdf.addPage();
       }
       pdf.addImage(sliceImg, 'JPEG', marginMm, marginMm, usableW, sliceMmH, undefined, 'MEDIUM');
+      addSliceLinkAnnotations(pdf, linkRects, yOffsetPx, sliceHeightPx, marginMm, pxPerMm, usableW);
       pagesAdded++;
     }
 
@@ -1109,7 +1217,7 @@ export async function exportReportPagesToMobileA4Pdf(options: {
     }
 
     try {
-      const { canvas, blockBreakYsPx } = await captureElementToCleanCanvas(
+      const { canvas, blockBreakYsPx, linkRects } = await captureElementToCleanCanvas(
         pageEl,
         1120,
         forceSinglePagePerElement,
@@ -1121,7 +1229,8 @@ export async function exportReportPagesToMobileA4Pdf(options: {
         blockBreakYsPx,
         addedPages > 0,
         forceSinglePagePerElement,
-        jpegQuality
+        jpegQuality,
+        linkRects
       );
     } catch (pageErr) {
       console.error(`[Mobile PDF] Error rendering page "${pageId}":`, pageErr);
@@ -1162,7 +1271,7 @@ export async function exportContainerToMobileSmartA4Pdf(options: {
     jpegQuality = 0.86,
   } = options;
 
-  const { canvas, blockBreakYsPx } = await captureElementToCleanCanvas(
+  const { canvas, blockBreakYsPx, linkRects } = await captureElementToCleanCanvas(
     containerEl,
     1120,
     false,
@@ -1182,7 +1291,8 @@ export async function exportContainerToMobileSmartA4Pdf(options: {
     blockBreakYsPx,
     false,
     false,
-    jpegQuality
+    jpegQuality,
+    linkRects
   );
 
   const safeFileName = sanitizeMobileSafePdfFileName(rawName, filePrefix);

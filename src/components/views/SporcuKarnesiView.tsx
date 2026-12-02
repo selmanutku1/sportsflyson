@@ -2311,11 +2311,11 @@ export const SporcuKarnesiView: React.FC<SporcuKarnesiViewProps> = ({ onNavigate
                             ((activeKarne.teknik?.ortalama || 8) * 10 * 0.3) +
                             ((activeKarne.zihinsel?.ortalama || 8) * 10 * 0.2)
                           )));
-                          let statusLabel = 'Yüksek Branş Potansiyeli';
-                          if (scorePct >= 92) statusLabel = 'Elit Seviye Branş Uyumlu';
-                          else if (scorePct >= 85) statusLabel = 'Yüksek Branş Potansiyeli';
-                          else if (scorePct >= 78) statusLabel = 'İyi Düzey Branş Uyumu';
-                          else statusLabel = 'Geliştirilebilir Branş Uyumu';
+                          let statusLabel = 'Yüksek Performans Potansiyeli';
+                          if (scorePct >= 92) statusLabel = 'Elit Seviye Performans';
+                          else if (scorePct >= 85) statusLabel = 'Yüksek Performans Potansiyeli';
+                          else if (scorePct >= 78) statusLabel = 'İyi Düzey Performans';
+                          else statusLabel = 'Geliştirilebilir Performans';
 
                           refData = {
                             branchTitle: `${primaryBranch} Referans Puanı`,
@@ -2334,7 +2334,7 @@ export const SporcuKarnesiView: React.FC<SporcuKarnesiViewProps> = ({ onNavigate
                             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/70 pb-2.5">
                               <div>
                                 <div className="text-[9.5px] font-extrabold text-slate-500 uppercase tracking-widest">
-                                  BİLİMSEL BRANŞ UYUMU &amp; POTANSİYEL KATSAYISI
+                                  BİLİMSEL PERFORMANS &amp; POTANSİYEL KATSAYISI
                                 </div>
                                 <h3 className="text-base sm:text-lg font-extrabold text-slate-800 tracking-tight mt-0.5">
                                   {refData.branchTitle}

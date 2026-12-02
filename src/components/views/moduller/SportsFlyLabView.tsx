@@ -72,6 +72,7 @@ import {
   ArrowUpDown,
   Filter,
   Smartphone,
+  Plus,
 } from 'lucide-react';
 import { SportsFlyVectorMark } from '../../SportsFlyLogo';
 import {
@@ -151,6 +152,7 @@ import {
   EMPTY_LAB_REPORT_TEMPLATE,
   buildLabReportFromOcrAthlete,
   parseDateString,
+  syncHeightAdjustedBodyNorms,
 } from '../../../data/sportsFlyLabData';
 import { getStoredKarneler, saveStoredKarneler } from '../../../data/mockKarneData';
 import {
@@ -505,7 +507,14 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
           if (remoteArchives.length === 0) return prevLocal;
 
           const mergedMap = new Map<string, SportsFlyLabArchivedReport>();
-          remoteArchives.forEach((item) => mergedMap.set(item.archiveId, item));
+          remoteArchives.forEach((item) =>
+            mergedMap.set(
+              item.archiveId,
+              item.reportSnapshot
+                ? { ...item, reportSnapshot: syncHeightAdjustedBodyNorms({ ...item.reportSnapshot }) }
+                : item
+            )
+          );
           prevLocal.forEach((item) => {
             if (!mergedMap.has(item.archiveId)) {
               mergedMap.set(item.archiveId, item);
@@ -578,6 +587,26 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
   const [batchSourceFileName, setBatchSourceFileName] = useState<string>(
     'SportsFly_Lab_Toplu_Sporcu_Sablonu (6 Örnek Sporcu).xlsx'
   );
+  const [batchFileEntries, setBatchFileEntries] = useState<
+    Array<{
+      entryId: string;
+      fileName: string;
+      athleteCount: number;
+      dates: string[];
+      reportIds: string[];
+      reports: SportsFlyLabReport[];
+      sheets: ParsedExcelSheetData[];
+      activeSheetIndex: number;
+      columnMapping: Record<string, string>;
+    }>
+  >([]);
+  const [batchCollectiveEvalInfo, setBatchCollectiveEvalInfo] = useState<{
+    fileCount: number;
+    athleteCount: number;
+    averageScore: number;
+    dates: string[];
+    evaluatedAt: string;
+  } | null>(null);
   const [batchGroupTitle, setBatchGroupTitle] = useState<string>(
     '2026 Dönemi Performans Analiz Grubu'
   );
@@ -872,8 +901,19 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
     void handleSyncWebhookAthletes(true);
 
     let es: EventSource | null = null;
+    let sseErrorCount = 0;
     try {
       es = new EventSource(resolveApiUrl('/api/webhooks/sportsfly-lab/stream'));
+      es.onopen = () => {
+        sseErrorCount = 0;
+      };
+      es.onerror = () => {
+        sseErrorCount += 1;
+        if (sseErrorCount >= 3 && es) {
+          es.close();
+          es = null;
+        }
+      };
       es.addEventListener('webhook_athletes', (event: MessageEvent) => {
         try {
           const parsed = JSON.parse(event.data || '{}');
@@ -1127,6 +1167,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
         }
         return rep;
       });
+      reportsRef.current = updated;
       saveStoredLabReports(updated, schoolBrandingRef.current);
       return updated;
     });
@@ -1149,6 +1190,25 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
       }
       return updatedBatch;
     });
+
+    setBatchFileEntries((prevEntries) =>
+      prevEntries.map((entry) => {
+        const updatedReports = entry.reports.map((rep) => {
+          const isCurrent = patch.targetReportId
+            ? rep.id === patch.targetReportId
+            : rep.id === currentReport?.id || rep.id === entry.reports[0]?.id;
+          if (applyToAll || isCurrent) {
+            return computeUpdatedReport(rep, isCurrent);
+          }
+          return rep;
+        });
+        return {
+          ...entry,
+          reports: updatedReports,
+          dates: extractBatchEntryDates(updatedReports),
+        };
+      })
+    );
   };
   const [newAthleteForm, setNewAthleteForm] = useState<{
     athleteName: string;
@@ -1383,6 +1443,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const batchFileInputRef = useRef<HTMLInputElement>(null);
+  const addBatchFileInputRef = useRef<HTMLInputElement>(null);
   const schoolLogoInputRef = useRef<HTMLInputElement>(null);
 
   const currentReport =
@@ -1565,19 +1626,36 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
           : getLocalIsoDateString();
 
       const preparedBatch = targetList.map((rep) => {
+        const preservedD1 = rep.date1;
+        const preservedD2 = rep.date2;
+        const preservedD3 = rep.date3;
+        const preservedP1Date = rep.scoreHistory?.p1Date;
+        const preservedP2Date = rep.scoreHistory?.p2Date;
+        const preservedP3Date = rep.scoreHistory?.p3Date;
+
         const branded = applyBrandingToReport(rep, {
           ...persistedBranding,
           schoolName: resolvedSchool,
         });
         branded.clubName = resolvedSchool;
+        branded.date1 = preservedD1 || branded.date1;
+        branded.date2 = preservedD2 || branded.date2;
+        branded.date3 = preservedD3 || branded.date3;
+        branded.scoreHistory = {
+          ...branded.scoreHistory,
+          p1Date: preservedP1Date || branded.date1,
+          p2Date: preservedP2Date || branded.date2,
+          p3Date: preservedP3Date || branded.date3,
+        };
         if (!branded.aiRecommendations) {
           branded.aiRecommendations = analyzeLabPerformanceMetrics(branded);
         }
         return branded;
       });
 
-      const finalBatch = isIntraGroupComparisonEnabled
-        ? recalculateGroupAveragesAndRanks(preparedBatch)
+      const treatUnified = isIntraGroupComparisonEnabled || batchFileEntries.length > 1;
+      const finalBatch = treatUnified
+        ? recalculateGroupAveragesAndRanks(preparedBatch, { treatAllAsSingleCohort: true })
         : preparedBatch;
 
       const nextArchives = archiveBatchLabReports(finalBatch, batchGroupTitle, batchGroupNote, {
@@ -2145,183 +2223,413 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
     }
   };
 
-  // Process an Excel file or Screenshot Image for either Single or Batch Report Card Creation
-  const processUploadedExcelFile = async (file: File, fromBatchTab: boolean = false) => {
+  const extractBatchEntryDates = (items: SportsFlyLabReport[]): string[] => {
+    const unique = new Set<string>();
+    items.forEach((rep) => {
+      const raw =
+        rep.date3 && rep.date3 !== '—' && rep.date3.trim() !== ''
+          ? rep.date3
+          : rep.date1;
+      const clean = parseDateString(raw || '');
+      if (clean && clean !== '—') unique.add(clean);
+    });
+    return Array.from(unique);
+  };
+
+  // Parse a single Excel, CSV or Screenshot file into normalized athlete reports while preserving exact file dates
+  const parseSingleUploadedFile = async (
+    file: File,
+    fromBatchTab: boolean,
+    persistedBranding: SportsFlyLabSchoolBranding
+  ): Promise<{
+    reports: SportsFlyLabReport[];
+    sheets: ParsedExcelSheetData[];
+    activeSheetIndex: number;
+    columnMapping: Record<string, string>;
+    rawRowsForAudit?: Record<string, any>[];
+    isImage: boolean;
+  }> => {
+    const isImage = file.type.startsWith('image/') || /\.(png|jpe?g)$/i.test(file.name);
+    if (isImage) {
+      notify(`📸 "${file.name}" ekran görüntüsü yapay zeka ile taranıyor, sporcu verileri okunuyor...`);
+      const reader = new FileReader();
+      const base64Promise = new Promise<string>((resolve, reject) => {
+        reader.onload = () => resolve(reader.result as string);
+        reader.onerror = reject;
+      });
+      reader.readAsDataURL(file);
+      const dataUrl = await base64Promise;
+
+      const resp = await fetch(resolveApiUrl('/api/ai/ocr-athlete-sheet'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageBase64: dataUrl,
+          fileName: file.name,
+        }),
+      });
+
+      if (!resp.ok) {
+        const errData = await resp.json().catch(() => ({}));
+        throw new Error(errData.error || 'Ekran görüntüsü okunamadı');
+      }
+
+      const data = await resp.json();
+      const ocrAthletes = data.athletes || [];
+      if (ocrAthletes.length === 0) {
+        return {
+          reports: [],
+          sheets: [],
+          activeSheetIndex: 0,
+          columnMapping: {},
+          isImage: true,
+        };
+      }
+
+      const mappedReports = ocrAthletes.map((item: any) =>
+        buildLabReportFromOcrAthlete(item, persistedBranding)
+      );
+
+      addStoredLabExcelRecord({
+        id: `ocr-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        fileName: `📸 ${file.name}`,
+        uploadedAt: `${new Date().toLocaleDateString('tr-TR')} ${new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}`,
+        athleteCount: mappedReports.length,
+        clubName: persistedBranding.schoolName || 'SportsFly LAB',
+        status: 'İşlendi',
+        mappedReportIds: mappedReports.map((r: any) => r.id),
+      });
+
+      return {
+        reports: mappedReports,
+        sheets: [],
+        activeSheetIndex: 0,
+        columnMapping: {},
+        isImage: true,
+      };
+    }
+
+    const extractDateFromFileName = (name: string): string => {
+      const dmyMatch = name.match(/(?:^|[^\d])(0?[1-9]|[12]\d|3[01])[.\-_/](0?[1-9]|1[0-2])[.\-_/](20\d{2})(?!\d)/);
+      if (dmyMatch) {
+        return `${dmyMatch[1].padStart(2, '0')}.${dmyMatch[2].padStart(2, '0')}.${dmyMatch[3]}`;
+      }
+      const ymdMatch = name.match(/(?:^|[^\d])(20\d{2})[.\-_/](0?[1-9]|1[0-2])[.\-_/](0?[1-9]|[12]\d|3[01])(?!\d)/);
+      if (ymdMatch) {
+        return `${ymdMatch[3].padStart(2, '0')}.${ymdMatch[2].padStart(2, '0')}.${ymdMatch[1]}`;
+      }
+      return '';
+    };
+
+    const buffer = await file.arrayBuffer();
+    const templateWithBranding = applyBrandingToReport(currentReport, persistedBranding);
+    const extractedSheets = extractExcelWorkbookSheets(buffer);
+
+    const flatSheetIdx = extractedSheets.findIndex((s) => !s.isParameterVerticalSheet);
+    const chosenSheetIdx = flatSheetIdx >= 0 ? flatSheetIdx : 0;
+    const activeSheet = extractedSheets[chosenSheetIdx];
+    const fileNameFallbackDate = extractDateFromFileName(file.name);
+
+    if (activeSheet && (!activeSheet.isParameterVerticalSheet || fromBatchTab)) {
+      const detectedMapping = autoDetectExcelColumnMapping(activeSheet.headers, true);
+      const hasMappedMeasurementDateCol = Boolean(
+        detectedMapping.Olcum_1_Tarihi || detectedMapping.Olcum_3_Tarihi
+      );
+      const hasRowMeasurementDate =
+        hasMappedMeasurementDateCol ||
+        activeSheet.headers.some((h) => {
+          const low = h.toLowerCase();
+          return (
+            (low.includes('tarih') || low.includes('date')) &&
+            !low.includes('dogum') &&
+            !low.includes('doğum') &&
+            !low.includes('birth')
+          );
+        });
+
+      const mappedReports = buildBatchReportsFromMappedRows(
+        activeSheet.rows,
+        detectedMapping,
+        templateWithBranding
+      ).map((rep) => {
+        const branded = applyBrandingToReport(rep, persistedBranding);
+        if (!hasRowMeasurementDate && fileNameFallbackDate) {
+          branded.date1 = fileNameFallbackDate;
+          branded.scoreHistory = {
+            ...branded.scoreHistory,
+            p1Date: fileNameFallbackDate,
+          };
+        }
+        return branded;
+      });
+
+      return {
+        reports: mappedReports,
+        sheets: extractedSheets,
+        activeSheetIndex: chosenSheetIdx,
+        columnMapping: detectedMapping,
+        rawRowsForAudit: activeSheet.rows,
+        isImage: false,
+      };
+    }
+
+    const parsedReports = parseSportsFlyLabExcel(buffer, templateWithBranding, fromBatchTab).map(
+      (rep) => applyBrandingToReport(rep, persistedBranding)
+    );
+
+    return {
+      reports: parsedReports,
+      sheets: extractedSheets,
+      activeSheetIndex: 0,
+      columnMapping: {},
+      isImage: false,
+    };
+  };
+
+  // Process 1 or multiple Excel/CSV/Image files simultaneously or append onto existing batch queue
+  const processUploadedExcelFiles = async (
+    filesInput: File[],
+    fromBatchTab: boolean = false,
+    appendToExisting: boolean = false
+  ) => {
+    const files = (filesInput || []).filter(Boolean);
+    if (files.length === 0) return;
+
     try {
       const persistedBranding = getStoredLabSchoolBranding();
       setSchoolBranding(persistedBranding);
 
-      // Check if uploaded file is an image (PNG / JPEG screenshot of Excel table)
-      const isImage = file.type.startsWith('image/') || /\.(png|jpe?g)$/i.test(file.name);
-      if (isImage) {
-        notify('📸 Excel ekran görüntüsü yapay zeka ile taranıyor, sporcu verileri okunuyor...');
-        const reader = new FileReader();
-        const base64Promise = new Promise<string>((resolve, reject) => {
-          reader.onload = () => resolve(reader.result as string);
-          reader.onerror = reject;
-        });
-        reader.readAsDataURL(file);
-        const dataUrl = await base64Promise;
+      const newEntries: Array<{
+        entryId: string;
+        fileName: string;
+        athleteCount: number;
+        dates: string[];
+        reportIds: string[];
+        reports: SportsFlyLabReport[];
+        sheets: ParsedExcelSheetData[];
+        activeSheetIndex: number;
+        columnMapping: Record<string, string>;
+      }> = [];
+      const failedFiles: string[] = [];
+      const auditRawRows: Record<string, any>[] = [];
+      let lastNonEmptyMapping: Record<string, string> | null = null;
+      let lastActiveSheetIdx = 0;
+      let anyImage = false;
 
-        const resp = await fetch(resolveApiUrl('/api/ai/ocr-athlete-sheet'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            imageBase64: dataUrl,
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        try {
+          const parsed = await parseSingleUploadedFile(file, fromBatchTab, persistedBranding);
+          if (parsed.isImage) anyImage = true;
+          if (parsed.reports.length === 0) {
+            failedFiles.push(file.name);
+            continue;
+          }
+          if (parsed.rawRowsForAudit && files.length === 1 && !appendToExisting) {
+            auditRawRows.push(...parsed.rawRowsForAudit);
+          }
+          if (Object.keys(parsed.columnMapping).length > 0) {
+            lastNonEmptyMapping = parsed.columnMapping;
+            lastActiveSheetIdx = parsed.activeSheetIndex;
+          }
+
+          const entryId = `batch-file-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`;
+          const taggedSheets = (parsed.sheets || []).map((s) => ({
+            ...s,
+            sheetName:
+              files.length > 1 || appendToExisting
+                ? `[${file.name}] ${s.sheetName}`
+                : s.sheetName,
+          }));
+
+          newEntries.push({
+            entryId,
             fileName: file.name,
-          }),
-        });
-
-        if (!resp.ok) {
-          const errData = await resp.json().catch(() => ({}));
-          throw new Error(errData.error || 'Ekran görüntüsü okunamadı');
+            athleteCount: parsed.reports.length,
+            dates: extractBatchEntryDates(parsed.reports),
+            reportIds: parsed.reports.map((r) => r.id),
+            reports: parsed.reports,
+            sheets: taggedSheets,
+            activeSheetIndex: parsed.activeSheetIndex,
+            columnMapping: parsed.columnMapping,
+          });
+        } catch (fileErr) {
+          console.error(`Dosya okuma hatası (${file.name}):`, fileErr);
+          failedFiles.push(file.name);
         }
-
-        const data = await resp.json();
-        const ocrAthletes = data.athletes || [];
-        if (ocrAthletes.length === 0) {
-          notify('Görüntüde sporcu tablosu tespit edilemedi. Lütfen net bir tablo ekran görüntüsü yükleyin.');
-          return;
-        }
-
-        const mappedReports = ocrAthletes.map((item: any) =>
-          buildLabReportFromOcrAthlete(item, persistedBranding)
-        );
-
-        setBatchSourceFileName(file.name);
-        setBatchReports(mappedReports);
-        setSelectedBatchIds(mappedReports.map((r: any) => r.id));
-
-        const updatedList = applyBrandingToReports(
-          [...mappedReports, ...reports.filter((r) => !mappedReports.some((m: any) => m.id === r.id || m.athleteName === r.athleteName))],
-          persistedBranding
-        );
-        setReports(updatedList);
-        saveStoredLabReports(updatedList);
-        if (mappedReports[0]) {
-          setSelectedReportId(mappedReports[0].id);
-        }
-
-        addStoredLabExcelRecord({
-          id: `ocr-${Date.now()}`,
-          fileName: `📸 ${file.name}`,
-          uploadedAt: `${new Date().toLocaleDateString('tr-TR')} ${new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}`,
-          athleteCount: mappedReports.length,
-          clubName: persistedBranding.schoolName || 'SportsFly LAB',
-          status: 'İşlendi',
-          mappedReportIds: mappedReports.map((r: any) => r.id),
-        });
-
-        setActiveLabTab(fromBatchTab || mappedReports.length > 1 ? 'batch' : 'report');
-
-        const auditSummary = auditImportedAthletes(mappedReports, `📸 ${file.name}`);
-        setLabAuditModal({
-          isOpen: true,
-          summary: auditSummary,
-          fileName: `📸 ${file.name}`,
-        });
-
-        notify(`📸 "${file.name}" ekran görüntüsünden ${mappedReports.length} sporcu başarıyla aktarıldı ve ön-denetime alındı.`);
-        if (mappedReports[0]) {
-          void handleRunAiAnalysis(mappedReports[0], updatedList);
-        }
-        return;
       }
 
-      const buffer = await file.arrayBuffer();
-      const templateWithBranding = applyBrandingToReport(currentReport, persistedBranding);
-      const extractedSheets = extractExcelWorkbookSheets(buffer);
-
-      // Prefer a flat multi-athlete sheet if available
-      const flatSheetIdx = extractedSheets.findIndex((s) => !s.isParameterVerticalSheet);
-      const chosenSheetIdx = flatSheetIdx >= 0 ? flatSheetIdx : 0;
-      const activeSheet = extractedSheets[chosenSheetIdx];
-
-      if (activeSheet && (!activeSheet.isParameterVerticalSheet || fromBatchTab)) {
-        setRawExcelSheets(extractedSheets);
-        setActiveExcelSheetIndex(chosenSheetIdx);
-
-        const detectedMapping = autoDetectExcelColumnMapping(activeSheet.headers, true);
-        setColumnMapping(detectedMapping);
-
-        const mappedReports = buildBatchReportsFromMappedRows(
-          activeSheet.rows,
-          detectedMapping,
-          templateWithBranding
-        ).map((rep) => applyBrandingToReport(rep, persistedBranding));
-
-        setBatchSourceFileName(file.name);
-        setBatchReports(mappedReports);
-        setSelectedBatchIds(mappedReports.map((r) => r.id));
-
-        // Sync into reports state so that clicking Karneye Aktar or Karneyi Aç immediately displays the athlete
-        const updatedList = applyBrandingToReports(
-          [...mappedReports, ...reports.filter((r) => !mappedReports.some((m) => m.id === r.id || m.athleteName === r.athleteName))],
-          persistedBranding
-        );
-        setReports(updatedList);
-        saveStoredLabReports(updatedList);
-        if (mappedReports[0]) {
-          setSelectedReportId(mappedReports[0].id);
-        }
-
-        setActiveLabTab('batch');
-        // Run Pre-Audit (Ön-Denetim)
-        const auditSummary = auditImportedAthletes(mappedReports, file.name, activeSheet.rows);
-        setLabAuditModal({
-          isOpen: true,
-          summary: auditSummary,
-          fileName: file.name,
-        });
-
+      if (newEntries.length === 0) {
         notify(
-          `"${file.name}" yüklendi (${mappedReports.length} sporcu) ve otomatik ön-denetim tamamlandı.`
+          anyImage
+            ? 'Görüntülerde sporcu tablosu tespit edilemedi. Lütfen net bir tablo ekran görüntüsü yükleyin.'
+            : 'Seçilen dosyalarda uygun sporcu veya parametre verisi bulunamadı. Lütfen .xlsx, .csv veya şablon formatını kontrol edin.'
         );
         return;
       }
 
-      // Fallback for single-athlete vertical parameter sheet ("Parametre_Bazli_Karne")
-      const parsedReports = parseSportsFlyLabExcel(buffer, templateWithBranding, fromBatchTab).map(
-        (rep) => applyBrandingToReport(rep, persistedBranding)
-      );
+      const nextEntries = appendToExisting
+        ? [...batchFileEntries, ...newEntries]
+        : newEntries;
+      setBatchFileEntries(nextEntries);
 
-      if (parsedReports.length === 0) {
-        notify(
-          'Excel dosyasında uygun sporcu veya parametre verisi bulunamadı. Lütfen örnek şablonu kontrol edin.'
+      const combinedRawReports = nextEntries.flatMap((e) => e.reports);
+      const isMultiFileCohort = nextEntries.length > 1;
+
+      // Preserve exact per-athlete dates while calculating unified cohort averages when 2+ files are combined
+      const preservedDatesMap = new Map<
+        string,
+        {
+          date1: string;
+          date2: string;
+          date3: string;
+          p1Date: string;
+          p2Date: string;
+          p3Date: string;
+        }
+      >();
+      combinedRawReports.forEach((rep) => {
+        preservedDatesMap.set(rep.id, {
+          date1: rep.date1,
+          date2: rep.date2,
+          date3: rep.date3,
+          p1Date: rep.scoreHistory?.p1Date || rep.date1,
+          p2Date: rep.scoreHistory?.p2Date || rep.date2,
+          p3Date: rep.scoreHistory?.p3Date || rep.date3,
+        });
+      });
+
+      const finalBatchReports = recalculateGroupAveragesAndRanks(combinedRawReports, {
+        treatAllAsSingleCohort: isMultiFileCohort,
+      }).map((rep) => {
+        const dSnap = preservedDatesMap.get(rep.id);
+        if (!dSnap) return rep;
+        return {
+          ...rep,
+          date1: dSnap.date1,
+          date2: dSnap.date2,
+          date3: dSnap.date3,
+          scoreHistory: {
+            ...rep.scoreHistory,
+            p1Date: dSnap.p1Date,
+            p2Date: dSnap.p2Date,
+            p3Date: dSnap.p3Date,
+          },
+        };
+      });
+
+      const combinedSheets = nextEntries.flatMap((e) => e.sheets);
+      if (combinedSheets.length > 0) {
+        setRawExcelSheets(combinedSheets);
+        setActiveExcelSheetIndex(
+          nextEntries.length === 1 ? lastActiveSheetIdx : 0
         );
-        return;
+      }
+      if (lastNonEmptyMapping) {
+        setColumnMapping(lastNonEmptyMapping);
       }
 
-      const updatedList = applyBrandingToReports(
-        [...parsedReports, ...reports],
-        persistedBranding
-      );
+      const combinedSourceLabel =
+        nextEntries.length === 1
+          ? nextEntries[0].fileName
+          : `${nextEntries.length} Dosya Birleşik (${nextEntries.map((e) => e.fileName).join(' + ')})`;
+
+      setBatchSourceFileName(combinedSourceLabel);
+      setBatchReports(finalBatchReports);
+      setSelectedBatchIds(finalBatchReports.map((r) => r.id));
+
+      if (isMultiFileCohort) {
+        setIsIntraGroupComparisonEnabled(true);
+        try {
+          localStorage.setItem('sportsfly_lab_intra_group_compare_v1', 'true');
+        } catch {
+          // ignore
+        }
+        const avgCohortScore = finalBatchReports[0]?.groupInfo?.groupAverageScore ?? 72;
+        setBatchCollectiveEvalInfo({
+          fileCount: nextEntries.length,
+          athleteCount: finalBatchReports.length,
+          averageScore: avgCohortScore,
+          dates: extractBatchEntryDates(finalBatchReports),
+          evaluatedAt: new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }),
+        });
+      } else {
+        setBatchCollectiveEvalInfo(null);
+      }
+
+      // Sync into reports state strictly by ID in multi-file mode so different-dated records of same athletes stay intact
+      const mergedReportsRaw = isMultiFileCohort
+        ? [
+            ...finalBatchReports,
+            ...reports.filter((r) => !finalBatchReports.some((m) => m.id === r.id)),
+          ]
+        : [
+            ...finalBatchReports,
+            ...reports.filter(
+              (r) => !finalBatchReports.some((m) => m.id === r.id || m.athleteName === r.athleteName)
+            ),
+          ];
+
+      const updatedList = isMultiFileCohort
+        ? mergedReportsRaw
+        : applyBrandingToReports(mergedReportsRaw, persistedBranding);
+      reportsRef.current = updatedList;
       setReports(updatedList);
-      saveStoredLabReports(updatedList);
-      setSelectedReportId(parsedReports[0].id);
+      saveStoredLabReports(updatedList, persistedBranding);
 
-      // Run Pre-Audit for single-athlete import
-      const auditSummary = auditImportedAthletes(parsedReports, file.name);
+      const newlyAddedReports = newEntries.flatMap((e) => e.reports);
+      if (newlyAddedReports[0]) {
+        setSelectedReportId(newlyAddedReports[0].id);
+      }
+
+      if (fromBatchTab || finalBatchReports.length > 1 || nextEntries.length > 1) {
+        setActiveLabTab('batch');
+      } else {
+        setActiveLabTab('report');
+      }
+
+      const auditSummary = auditImportedAthletes(
+        newlyAddedReports,
+        newEntries.map((e) => e.fileName).join(', '),
+        auditRawRows.length === newlyAddedReports.length ? auditRawRows : undefined
+      );
       setLabAuditModal({
         isOpen: true,
         summary: auditSummary,
-        fileName: file.name,
+        fileName:
+          newEntries.length === 1
+            ? newEntries[0].fileName
+            : `${newEntries.length} Dosya (${newlyAddedReports.length} Sporcu)`,
       });
 
-      setBatchReports(parsedReports);
-      setSelectedBatchIds(parsedReports.map((r) => r.id));
-      setBatchSourceFileName(file.name);
-      notify(
-        `${parsedReports.length} sporcu karnesi "${persistedBranding.schoolName}" başlığı ve logosu otomatik uygulanarak oluşturuldu.`
-      );
+      if (isMultiFileCohort) {
+        const avgCohortScore = finalBatchReports[0]?.groupInfo?.groupAverageScore ?? 72;
+        const distinctDates = extractBatchEntryDates(finalBatchReports);
+        notify(
+          `${nextEntries.length} dosyadan toplam ${finalBatchReports.length} sporcu birleştirildi ve toplu ortalama (%${avgCohortScore}) hesaplandı. Tarihler (${distinctDates.join(', ')}) korundu.${
+            failedFiles.length > 0 ? ` (${failedFiles.length} dosya okunamadı)` : ''
+          }`
+        );
+      } else {
+        notify(
+          `"${newEntries[0].fileName}" yüklendi (${newEntries[0].athleteCount} sporcu) ve otomatik ön-denetim tamamlandı.`
+        );
+      }
 
-      void handleRunAiAnalysis(parsedReports[0], updatedList);
+      if (newEntries.length === 1 && !fromBatchTab && newlyAddedReports.length === 1) {
+        void handleRunAiAnalysis(newlyAddedReports[0], updatedList);
+      }
     } catch (err) {
       console.error('Excel okuma hatası:', err);
       notify(
-        'Excel dosyası okunurken bir hata oluştu. Lütfen .xlsx veya .csv formatında yükleyin.'
+        'Dosya okunurken bir hata oluştu. Lütfen .xlsx, .xls veya .csv formatında yükleyin.'
       );
     }
+  };
+
+  // Single-file wrapper (used by top toolbar input)
+  const processUploadedExcelFile = async (file: File, fromBatchTab: boolean = false) => {
+    await processUploadedExcelFiles([file], fromBatchTab, false);
   };
 
   // Handle Excel Upload from Top Toolbar
@@ -2332,12 +2640,250 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  // Handle Excel Upload from Batch Tab Input
+  // Handle Multi-File Excel Upload from Batch Tab Main Picker (supports 1 or 2+ files at once)
   const handleBatchExcelInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    await processUploadedExcelFile(file, true);
+    const files: File[] = e.target.files ? Array.from(e.target.files) : [];
+    if (files.length === 0) return;
+    await processUploadedExcelFiles(files, true, false);
     if (batchFileInputRef.current) batchFileInputRef.current.value = '';
+  };
+
+  // Handle Appending Additional Files onto already-loaded Batch Queue
+  const handleAddBatchExcelInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files: File[] = e.target.files ? Array.from(e.target.files) : [];
+    if (files.length === 0) return;
+    await processUploadedExcelFiles(files, true, true);
+    if (addBatchFileInputRef.current) addBatchFileInputRef.current.value = '';
+  };
+
+  // Remove a single uploaded file entry from the multi-file batch queue
+  const handleRemoveBatchFileEntry = (entryId: string) => {
+    const remainingEntries = batchFileEntries.filter((e) => e.entryId !== entryId);
+    setBatchFileEntries(remainingEntries);
+
+    if (remainingEntries.length === 0) {
+      setBatchReports([]);
+      setSelectedBatchIds([]);
+      setBatchSourceFileName('');
+      setBatchCollectiveEvalInfo(null);
+      notify('Yüklü dosya listeden kaldırıldı.');
+      return;
+    }
+
+    const combinedRaw = remainingEntries.flatMap((e) => e.reports);
+    const recalculated = recalculateGroupAveragesAndRanks(combinedRaw, {
+      treatAllAsSingleCohort: remainingEntries.length > 1,
+    });
+    setBatchReports(recalculated);
+    setSelectedBatchIds(recalculated.map((r) => r.id));
+    setBatchSourceFileName(
+      remainingEntries.length === 1
+        ? remainingEntries[0].fileName
+        : `${remainingEntries.length} Dosya Birleşik (${remainingEntries.map((e) => e.fileName).join(' + ')})`
+    );
+    const combinedSheets = remainingEntries.flatMap((e) => e.sheets);
+    if (combinedSheets.length > 0) {
+      setRawExcelSheets(combinedSheets);
+      setActiveExcelSheetIndex(0);
+    }
+    if (remainingEntries.length > 1) {
+      const avgScore = recalculated[0]?.groupInfo?.groupAverageScore ?? 72;
+      setBatchCollectiveEvalInfo({
+        fileCount: remainingEntries.length,
+        athleteCount: recalculated.length,
+        averageScore: avgScore,
+        dates: extractBatchEntryDates(recalculated),
+        evaluatedAt: new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }),
+      });
+    } else {
+      setBatchCollectiveEvalInfo(null);
+    }
+    notify(
+      `Dosya kaldırıldı. Kalan ${remainingEntries.length} dosyadan ${recalculated.length} sporcu güncellendi.`
+    );
+  };
+
+  // Update measurement date for a single uploaded batch file entry and propagate immediately to every athlete report card in that file
+  const handleUpdateBatchFileEntryDate = (
+    entryId: string,
+    rawDateInput: string,
+    normalizeFormat: boolean = false
+  ) => {
+    const targetEntry = batchFileEntries.find((e) => e.entryId === entryId);
+    if (!targetEntry) return;
+
+    const cleanDate = normalizeFormat
+      ? parseDateString(rawDateInput) || rawDateInput.trim()
+      : /^\d{4}-\d{2}-\d{2}$/.test(rawDateInput)
+      ? parseDateString(rawDateInput)
+      : rawDateInput;
+
+    const targetIds = new Set(targetEntry.reportIds);
+    const applyDateToReport = (rep: SportsFlyLabReport): SportsFlyLabReport => {
+      if (!targetIds.has(rep.id)) return rep;
+      const nextDate = cleanDate || rep.date1;
+      const updated: SportsFlyLabReport = {
+        ...rep,
+        date1: nextDate,
+        scoreHistory: {
+          ...rep.scoreHistory,
+          p1Date: nextDate || '—',
+        },
+      };
+      return updated;
+    };
+
+    setBatchFileEntries((prev) =>
+      prev.map((entry) => {
+        if (entry.entryId !== entryId) return entry;
+        const updatedReports = entry.reports.map(applyDateToReport);
+        return {
+          ...entry,
+          dates: [cleanDate],
+          reports: updatedReports,
+        };
+      })
+    );
+
+    setBatchReports((prev) => {
+      const updatedBatch = prev.map(applyDateToReport);
+      try {
+        localStorage.setItem('sportsfly_lab_batch_reports_v2', JSON.stringify(updatedBatch));
+      } catch {
+        // ignore
+      }
+      return updatedBatch;
+    });
+
+    setReports((prevReports) => {
+      const updatedReports = prevReports.map(applyDateToReport);
+      reportsRef.current = updatedReports;
+      saveStoredLabReports(updatedReports, schoolBrandingRef.current);
+      return updatedReports;
+    });
+
+    setBatchCollectiveEvalInfo((prev) => {
+      if (!prev) return prev;
+      const nextDates = Array.from(
+        new Set(
+          batchFileEntries
+            .map((e) => (e.entryId === entryId ? cleanDate : e.dates[0]))
+            .filter((d) => Boolean(d) && d !== '—')
+        )
+      );
+      return {
+        ...prev,
+        dates: nextDates,
+      };
+    });
+  };
+
+  // Clear all loaded batch files
+  const handleClearBatchFiles = () => {
+    setBatchFileEntries([]);
+    setBatchReports([]);
+    setSelectedBatchIds([]);
+    setBatchSourceFileName('');
+    setBatchCollectiveEvalInfo(null);
+    notify('Toplu karne yükleme listesi temizlendi. Yeni dosyalar yükleyebilirsiniz.');
+  };
+
+  // Unified Collective Average Evaluation ("Toplu Ortalama Değerlendirmesi Yap") across all loaded files/dates while preserving every athlete's own file date
+  const handleEvaluateCollectiveBatchAverages = () => {
+    const targetCohort =
+      selectedBatchReports.length > 0 ? selectedBatchReports : batchReports;
+    if (targetCohort.length === 0) {
+      notify('Toplu ortalama değerlendirmesi yapmak için önce en az 1 Excel dosyası yükleyin.');
+      return;
+    }
+
+    // Snapshot every athlete's exact date1 / date2 / date3 / scoreHistory dates BEFORE computation
+    const dateSnapshots = new Map<
+      string,
+      {
+        date1: string;
+        date2: string;
+        date3: string;
+        p1Date: string;
+        p2Date: string;
+        p3Date: string;
+      }
+    >();
+    batchReports.forEach((rep) => {
+      dateSnapshots.set(rep.id, {
+        date1: rep.date1,
+        date2: rep.date2,
+        date3: rep.date3,
+        p1Date: rep.scoreHistory?.p1Date || rep.date1,
+        p2Date: rep.scoreHistory?.p2Date || rep.date2,
+        p3Date: rep.scoreHistory?.p3Date || rep.date3,
+      });
+    });
+
+    const evaluatedCohort = recalculateGroupAveragesAndRanks(targetCohort, {
+      treatAllAsSingleCohort: true,
+    }).map((rep) => {
+      const snap = dateSnapshots.get(rep.id);
+      if (!snap) return rep;
+      return {
+        ...rep,
+        date1: snap.date1,
+        date2: snap.date2,
+        date3: snap.date3,
+        scoreHistory: {
+          ...rep.scoreHistory,
+          p1Date: snap.p1Date,
+          p2Date: snap.p2Date,
+          p3Date: snap.p3Date,
+        },
+      };
+    });
+
+    const evaluatedMap = new Map(evaluatedCohort.map((r) => [r.id, r]));
+    const updatedBatchReports = batchReports.map((r) => evaluatedMap.get(r.id) || r);
+    setBatchReports(updatedBatchReports);
+
+    // Sync into batchFileEntries as well so removing/updating preserves latest scores
+    if (batchFileEntries.length > 0) {
+      setBatchFileEntries((prev) =>
+        prev.map((entry) => ({
+          ...entry,
+          reports: entry.reports.map((r) => evaluatedMap.get(r.id) || r),
+        }))
+      );
+    }
+
+    // Enable intra-group comparison mode so every report card renders the unified group average while keeping its own date
+    setIsIntraGroupComparisonEnabled(true);
+    try {
+      localStorage.setItem('sportsfly_lab_intra_group_compare_v1', 'true');
+    } catch {
+      // ignore
+    }
+
+    const nextReports = [
+      ...evaluatedCohort,
+      ...reportsRef.current.filter((r) => !evaluatedMap.has(r.id)),
+    ];
+    reportsRef.current = nextReports;
+    setReports(nextReports);
+    saveStoredLabReports(nextReports, schoolBrandingRef.current);
+
+    const avgScore = evaluatedCohort[0]?.groupInfo?.groupAverageScore ?? 72;
+    const distinctDates = extractBatchEntryDates(evaluatedCohort);
+    const fileCount = batchFileEntries.length > 0 ? batchFileEntries.length : 1;
+
+    setBatchCollectiveEvalInfo({
+      fileCount,
+      athleteCount: evaluatedCohort.length,
+      averageScore: avgScore,
+      dates: distinctDates,
+      evaluatedAt: new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }),
+    });
+
+    notify(
+      `${fileCount > 1 ? `${fileCount} farklı dosyadaki ` : ''}toplam ${evaluatedCohort.length} sporcu tek havuzda birleştirilerek toplu ortalama değerlendirmesi (%${avgScore}) yapıldı. Her sporcunun karnesindeki dosya tarihi (${distinctDates.join(', ') || 'dosya tarihi'}) korundu.`
+    );
   };
 
   // Load 6 Sample Athletes (Standard Template Headers) into Batch Table & Column Mapper
@@ -2362,6 +2908,8 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
       currentReport
     ).map((rep) => applyBrandingToReport(rep, persistedBranding));
 
+    setBatchFileEntries([]);
+    setBatchCollectiveEvalInfo(null);
     setBatchReports(samples);
     setSelectedBatchIds(samples.map((r) => r.id));
     setBatchSourceFileName('SportsFly_Lab_Toplu_Sporcu_Sablonu (6 Örnek Sporcu).xlsx');
@@ -2399,6 +2947,8 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
       currentReport
     ).map((rep) => applyBrandingToReport(rep, persistedBranding));
 
+    setBatchFileEntries([]);
+    setBatchCollectiveEvalInfo(null);
     setBatchReports(samples);
     setSelectedBatchIds(samples.map((r) => r.id));
     setBatchSourceFileName('Farkli_Format_Okul_Olcum_Listesi (4 Sporcu - Özel Başlıklar).xlsx');
@@ -2410,6 +2960,62 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
   const activeExcelSheet: ParsedExcelSheetData | undefined =
     rawExcelSheets[activeExcelSheetIndex] || rawExcelSheets[0];
 
+  const rebuildActiveSheetMappingReports = (
+    targetSheet: ParsedExcelSheetData,
+    nextMapping: Record<string, string>,
+    targetSheetIdx: number
+  ) => {
+    const persistedBranding = getStoredLabSchoolBranding();
+    const rebuilt = buildBatchReportsFromMappedRows(
+      targetSheet.rows,
+      nextMapping,
+      currentReport
+    ).map((rep) => applyBrandingToReport(rep, persistedBranding));
+
+    if (batchFileEntries.length <= 1) {
+      setBatchReports(rebuilt);
+      setSelectedBatchIds(rebuilt.map((r) => r.id));
+      return rebuilt;
+    }
+
+    // Locate which file entry owns targetSheetIdx so other loaded files are preserved untouched
+    let cursor = 0;
+    let ownerIndex = -1;
+    for (let i = 0; i < batchFileEntries.length; i++) {
+      const sheetCount = batchFileEntries[i].sheets.length;
+      if (targetSheetIdx >= cursor && targetSheetIdx < cursor + sheetCount) {
+        ownerIndex = i;
+        break;
+      }
+      cursor += sheetCount;
+    }
+
+    if (ownerIndex < 0) {
+      return rebuilt;
+    }
+
+    const updatedEntries = batchFileEntries.map((entry, idx) =>
+      idx === ownerIndex
+        ? {
+            ...entry,
+            reports: rebuilt,
+            athleteCount: rebuilt.length,
+            dates: extractBatchEntryDates(rebuilt),
+            reportIds: rebuilt.map((r) => r.id),
+            columnMapping: nextMapping,
+          }
+        : entry
+    );
+    setBatchFileEntries(updatedEntries);
+    const combined = recalculateGroupAveragesAndRanks(
+      updatedEntries.flatMap((e) => e.reports),
+      { treatAllAsSingleCohort: true }
+    );
+    setBatchReports(combined);
+    setSelectedBatchIds(combined.map((r) => r.id));
+    return rebuilt;
+  };
+
   // Switch between sheets in a multi-sheet uploaded Excel workbook
   const handleSwitchExcelSheet = (newIndex: number) => {
     const targetSheet = rawExcelSheets[newIndex];
@@ -2418,15 +3024,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
     const detected = autoDetectExcelColumnMapping(targetSheet.headers, true);
     setColumnMapping(detected);
 
-    const persistedBranding = getStoredLabSchoolBranding();
-    const rebuilt = buildBatchReportsFromMappedRows(
-      targetSheet.rows,
-      detected,
-      currentReport
-    ).map((rep) => applyBrandingToReport(rep, persistedBranding));
-
-    setBatchReports(rebuilt);
-    setSelectedBatchIds(rebuilt.map((r) => r.id));
+    const rebuilt = rebuildActiveSheetMappingReports(targetSheet, detected, newIndex);
     notify(
       `"${targetSheet.sheetName}" sayfası seçildi (${targetSheet.headers.length} sütun, ${rebuilt.length} sporcu).`
     );
@@ -2443,15 +3041,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
     setColumnMapping(nextMapping);
 
     if (activeExcelSheet) {
-      const persistedBranding = getStoredLabSchoolBranding();
-      const rebuilt = buildBatchReportsFromMappedRows(
-        activeExcelSheet.rows,
-        nextMapping,
-        currentReport
-      ).map((rep) => applyBrandingToReport(rep, persistedBranding));
-
-      setBatchReports(rebuilt);
-      setSelectedBatchIds(rebuilt.map((r) => r.id));
+      rebuildActiveSheetMappingReports(activeExcelSheet, nextMapping, activeExcelSheetIndex);
     }
   };
 
@@ -2461,15 +3051,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
     const detected = autoDetectExcelColumnMapping(activeExcelSheet.headers, false);
     setColumnMapping(detected);
 
-    const persistedBranding = getStoredLabSchoolBranding();
-    const rebuilt = buildBatchReportsFromMappedRows(
-      activeExcelSheet.rows,
-      detected,
-      currentReport
-    ).map((rep) => applyBrandingToReport(rep, persistedBranding));
-
-    setBatchReports(rebuilt);
-    setSelectedBatchIds(rebuilt.map((r) => r.id));
+    rebuildActiveSheetMappingReports(activeExcelSheet, detected, activeExcelSheetIndex);
     const count = Object.values(detected).filter(Boolean).length;
     notify(`${count} karne alanı Excel başlıklarıyla otomatik olarak eşleştirildi ve tablo güncellendi.`);
   };
@@ -2491,14 +3073,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
       minimal.Sporcu_Adi = columnMapping.Sporcu_Adi;
     }
     setColumnMapping(minimal);
-    const persistedBranding = getStoredLabSchoolBranding();
-    const rebuilt = buildBatchReportsFromMappedRows(
-      activeExcelSheet.rows,
-      minimal,
-      currentReport
-    ).map((rep) => applyBrandingToReport(rep, persistedBranding));
-    setBatchReports(rebuilt);
-    setSelectedBatchIds(rebuilt.map((r) => r.id));
+    rebuildActiveSheetMappingReports(activeExcelSheet, minimal, activeExcelSheetIndex);
     notify('Sütun eşleştirmeleri sıfırlandı. İstediğiniz karne alanlarını Excel başlıklarıyla yeniden eşleştirebilirsiniz.');
   };
 
@@ -2510,6 +3085,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
       'Brans',
       'Cinsiyet',
       'Yas',
+      'Olcum_1_Tarihi',
       'Olcum_3_Tarihi',
       'Boy_3',
       'Agirlik_3',
@@ -2568,6 +3144,25 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
     () => batchReports.filter((rep) => selectedBatchIds.includes(rep.id)),
     [batchReports, selectedBatchIds]
   );
+
+  const distinctBatchDates = React.useMemo(() => {
+    const set = new Set<string>();
+    batchReports.forEach((rep) => {
+      const raw =
+        rep.date3 && rep.date3 !== '—' && rep.date3.trim() !== '' ? rep.date3 : rep.date1;
+      const clean = parseDateString(raw || '');
+      if (clean && clean !== '—') set.add(clean);
+    });
+    return Array.from(set);
+  }, [batchReports]);
+
+  const batchReportSourceFileMap = React.useMemo(() => {
+    const map = new Map<string, string>();
+    batchFileEntries.forEach((entry) => {
+      entry.reportIds.forEach((id) => map.set(id, entry.fileName));
+    });
+    return map;
+  }, [batchFileEntries]);
 
   const getBatchRowActiveScore = React.useCallback((rep: SportsFlyLabReport): number => {
     const validMotorPcts = getDisplayedMotorPerformance(rep).map((m) => m.percentile || 50);
@@ -2715,6 +3310,20 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
   const handleRemoveFromBatch = (id: string) => {
     setBatchReports((prev) => prev.filter((r) => r.id !== id));
     setSelectedBatchIds((prev) => prev.filter((item) => item !== id));
+    setBatchFileEntries((prev) =>
+      prev
+        .map((entry) => {
+          const nextReports = entry.reports.filter((r) => r.id !== id);
+          return {
+            ...entry,
+            reports: nextReports,
+            reportIds: nextReports.map((r) => r.id),
+            athleteCount: nextReports.length,
+            dates: extractBatchEntryDates(nextReports),
+          };
+        })
+        .filter((entry) => entry.athleteCount > 0)
+    );
   };
 
   // Generate & Save All Selected Batch Report Cards (to Active List + optionally to Karne Arşivi)
@@ -2741,20 +3350,43 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
     setSchoolBranding(savedBatchBranding);
 
     const brandedBatch = selectedBatchReports.map((rep) => {
+      const preservedD1 = rep.date1;
+      const preservedD2 = rep.date2;
+      const preservedD3 = rep.date3;
+      const preservedP1Date = rep.scoreHistory?.p1Date;
+      const preservedP2Date = rep.scoreHistory?.p2Date;
+      const preservedP3Date = rep.scoreHistory?.p3Date;
+
       const branded = applyBrandingToReport(rep, savedBatchBranding);
       branded.clubName = resolvedSchool;
+      // Preserve exact source-file measurement dates per athlete
+      branded.date1 = preservedD1 || branded.date1;
+      branded.date2 = preservedD2 || branded.date2;
+      branded.date3 = preservedD3 || branded.date3;
+      branded.scoreHistory = {
+        ...branded.scoreHistory,
+        p1Date: preservedP1Date || branded.date1,
+        p2Date: preservedP2Date || branded.date2,
+        p3Date: preservedP3Date || branded.date3,
+      };
       if (!branded.aiRecommendations) {
         branded.aiRecommendations = analyzeLabPerformanceMetrics(branded);
       }
       return branded;
     });
 
-    // Grup içi kıyaslama aktifse grup ortalaması yalnızca bu toplu seçili sporcular içinde hesaplanır
-    const intraComputedBatch = recalculateGroupAveragesAndRanks(brandedBatch);
+    // Grup içi kıyaslama veya çoklu dosya birleşiminde seçili tüm sporcular tek havuzda hesaplanır; tarihler korunur
+    const treatUnified = isIntraGroupComparisonEnabled || batchFileEntries.length > 1;
+    const intraComputedBatch = recalculateGroupAveragesAndRanks(brandedBatch, {
+      treatAllAsSingleCohort: treatUnified,
+    });
     const existingWithoutBatch = reports.filter(
-      (r) => !brandedBatch.some((b) => b.id === r.id || b.athleteName === r.athleteName)
+      (r) =>
+        !brandedBatch.some(
+          (b) => b.id === r.id || (batchFileEntries.length <= 1 && b.athleteName === r.athleteName)
+        )
     );
-    const nextReports = isIntraGroupComparisonEnabled
+    const nextReports = treatUnified
       ? [...intraComputedBatch, ...existingWithoutBatch]
       : applyBrandingToReports([...brandedBatch, ...existingWithoutBatch], savedBatchBranding);
     reportsRef.current = nextReports;
@@ -2793,6 +3425,15 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
     mode: 'view' | 'pdf-preview' | 'download-pdf' = 'view'
   ) => {
     const branded = applyBrandingToReport(rep, schoolBrandingRef.current);
+    branded.date1 = rep.date1 || branded.date1;
+    branded.date2 = rep.date2 || branded.date2;
+    branded.date3 = rep.date3 || branded.date3;
+    branded.scoreHistory = {
+      ...branded.scoreHistory,
+      p1Date: rep.scoreHistory?.p1Date || branded.date1,
+      p2Date: rep.scoreHistory?.p2Date || branded.date2,
+      p3Date: rep.scoreHistory?.p3Date || branded.date3,
+    };
     const exists = reports.some((r) => r.id === branded.id);
     const nextReports = exists
       ? reports.map((r) => (r.id === branded.id ? branded : r))
@@ -2848,10 +3489,20 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
     const rawBrandedBatch = selectedBatchReports.map((rep) => {
       const b = applyBrandingToReport(rep, { ...persistedBranding, schoolName: resolvedSchool });
       b.clubName = resolvedSchool;
+      b.date1 = rep.date1 || b.date1;
+      b.date2 = rep.date2 || b.date2;
+      b.date3 = rep.date3 || b.date3;
+      b.scoreHistory = {
+        ...b.scoreHistory,
+        p1Date: rep.scoreHistory?.p1Date || b.date1,
+        p2Date: rep.scoreHistory?.p2Date || b.date2,
+        p3Date: rep.scoreHistory?.p3Date || b.date3,
+      };
       return b;
     });
-    const brandedBatch = isIntraGroupComparisonEnabled
-      ? recalculateGroupAveragesAndRanks(rawBrandedBatch)
+    const treatUnified = isIntraGroupComparisonEnabled || batchFileEntries.length > 1;
+    const brandedBatch = treatUnified
+      ? recalculateGroupAveragesAndRanks(rawBrandedBatch, { treatAllAsSingleCohort: true })
       : rawBrandedBatch;
 
     if (autoArchiveOnBatchCreate) {
@@ -3664,33 +4315,8 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
   const totalReportPages = 5;
   const pageOffset = 1;
 
-  // Compute group age range dynamically from the youngest and oldest measured athletes in the group
-  const effectiveGroupAgeRange = (() => {
-    const combinedMap = new Map<string, SportsFlyLabReport>();
-    [...batchReports, ...reports].forEach((r) => {
-      if (r && r.id) combinedMap.set(r.id, r);
-    });
-    const allMeasured = Array.from(combinedMap.values());
-    const targetClub = (currentReport.clubName || effectiveClubName || '').trim().toLocaleLowerCase('tr-TR');
-    const sameClubPool = allMeasured.filter(
-      (r) => (r.clubName || '').trim().toLocaleLowerCase('tr-TR') === targetClub
-    );
-    const activePool = sameClubPool.length >= 2 ? sameClubPool : allMeasured;
-    const validAges = activePool
-      .map((r) => Math.floor(Number(r.ageYears) || 0))
-      .filter((a) => a >= 4 && a <= 35);
-
-    if (validAges.length >= 2) {
-      const minAge = Math.min(...validAges);
-      const maxAge = Math.max(...validAges);
-      return minAge !== maxAge ? `${minAge} - ${maxAge} Yaş` : `${minAge} Yaş`;
-    }
-    if (currentReport.groupInfo?.ageRange && currentReport.groupInfo.ageRange.includes('-')) {
-      return currentReport.groupInfo.ageRange;
-    }
-    const fallbackAge = Math.floor(Number(currentReport.ageYears) || 12);
-    return `${fallbackAge} Yaş`;
-  })();
+  // Sabit grup yaş aralığı: tüm karnelerde 5 - 18 Yaş olarak gösterilir
+  const effectiveGroupAgeRange = '5 - 18 Yaş';
 
   // Render Transparent Analysis Firm Background Watermark on every A4 Page
   const renderPageWatermark = () => (
@@ -3920,9 +4546,6 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
             <span>2. test hedefleri sporcunun yaş ve branş grubuna uygun SportsFly Intelligence normatif performans modellerine dayanarak oluşturulmuştur.</span>
           </span>
         </div>
-      </div>
-      <div className="mt-1.5 text-center text-[9.5px] font-sans font-bold tracking-widest text-slate-400 dark:text-slate-500 opacity-50 uppercase">
-        www.sportsfly.com.tr
       </div>
     </div>
   );
@@ -7744,7 +8367,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
                 <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/70 pb-3">
                   <div>
                     <span className="text-[9.5px] font-extrabold uppercase tracking-widest text-slate-500 block mb-0.5">
-                      BİLİMSEL BRANŞ UYUMU &amp; PERFORMANS KATSAYISI
+                      BİLİMSEL PERFORMANS KATSAYISI &amp; GELİŞİM ENDEKSİ
                     </span>
                     <h2 className="text-base sm:text-lg font-extrabold text-slate-800 tracking-tight">
                       {branchRefData.branchTitle}
@@ -7850,12 +8473,23 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
         className="hidden"
       />
 
-      {/* Hidden File Input for Batch Excel Upload */}
+      {/* Hidden File Input for Batch Excel Upload (Multi-file supported) */}
       <input
         ref={batchFileInputRef}
         type="file"
         accept=".xlsx,.xls,.csv,.png,.jpg,.jpeg"
+        multiple
         onChange={handleBatchExcelInputChange}
+        className="hidden"
+      />
+
+      {/* Hidden File Input for Appending Extra Files onto Loaded Batch */}
+      <input
+        ref={addBatchFileInputRef}
+        type="file"
+        accept=".xlsx,.xls,.csv,.png,.jpg,.jpeg"
+        multiple
+        onChange={handleAddBatchExcelInputChange}
         className="hidden"
       />
 
@@ -8637,8 +9271,8 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
                     <button
                       type="button"
                       onClick={() => {
+                        setShowBrandingSettings(true);
                         setOpenHeaderMenu(null);
-                        setShowBrandingSettings((prev) => !prev);
                       }}
                       className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between gap-2 transition-colors cursor-pointer"
                     >
@@ -9833,7 +10467,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
 
           {/* Step 1: Drag & Drop Excel Uploader + Batch Group Naming & Archive Settings */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            {/* Excel Dropzone (Left 5 Cols) */}
+            {/* Excel Dropzone (Left 5 Cols — Multi-File Simultaneous & Append Supported) */}
             <div
               onDragOver={(e) => {
                 e.preventDefault();
@@ -9843,9 +10477,15 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
               onDrop={(e) => {
                 e.preventDefault();
                 setIsDraggingBatchExcel(false);
-                const droppedFile = e.dataTransfer.files?.[0];
-                if (droppedFile) {
-                  void processUploadedExcelFile(droppedFile, true);
+                const droppedFiles: File[] = e.dataTransfer.files
+                  ? Array.from(e.dataTransfer.files)
+                  : [];
+                if (droppedFiles.length > 0) {
+                  void processUploadedExcelFiles(
+                    droppedFiles,
+                    true,
+                    batchFileEntries.length > 0
+                  );
                 }
               }}
               onClick={() => batchFileInputRef.current?.click()}
@@ -9859,19 +10499,38 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
                 <Upload className="w-5 h-5" />
               </div>
               <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
-                Toplu Sporcu Excel veya Ekran Görüntüsü Yükleyin
+                Toplu Sporcu Excel (Çoklu Dosya) veya Ekran Görüntüsü Yükleyin
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 max-w-sm">
-                Sporcu tablosunu içeren <strong className="text-slate-700 dark:text-slate-200">.xlsx, .xls, .csv</strong> veya Excel tablosundan aldığınız <strong className="text-slate-700 dark:text-slate-200">PNG / JPEG ekran görüntüsünü</strong> yükleyin.
+                <strong className="text-slate-700 dark:text-slate-200">2 veya daha fazla .xlsx / .xls / .csv</strong> dosyasını aynı anda seçip bırakabilir veya tek tek ekleyip hepsini birlikte değerlendirebilirsiniz. Her karnede kendi dosyasındaki ölçüm tarihi korunur.
               </p>
               <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-                <span className="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs">
-                  <FileSpreadsheet className="w-3.5 h-3.5" />
-                  <span>Excel Dosyası Seç (.xlsx / .csv)</span>
-                </span>
-                <span className="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    batchFileInputRef.current?.click();
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                >
+                  <Files className="w-3.5 h-3.5" />
+                  <span>Excel Seç (Çoklu Dosya)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    addBatchFileInputRef.current?.click();
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                  title="Mevcut yüklü listenin üzerine yeni tarih/ölçüm dosyaları ekle"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Ek Dosya Ekle</span>
+                </button>
+                <span className="px-2.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs">
                   <Camera className="w-3.5 h-3.5" />
-                  <span>📸 Ekran Görüntüsü (PNG / JPEG)</span>
+                  <span>Ekran Görüntüsü</span>
                 </span>
               </div>
               {batchSourceFileName && (
@@ -9965,11 +10624,167 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
             </div>
           </div>
 
+          {/* YÜKLENEN ÇOKLU DOSYA KUYRUĞU VE TOPLU ORTALAMA DEĞERLENDİRME PANELİ */}
+          {(batchFileEntries.length > 0 || batchCollectiveEvalInfo) && (
+            <div className="rounded-2xl border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/60 dark:bg-indigo-950/25 p-3.5 sm:p-4 space-y-3">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-black inline-flex items-center gap-1.5">
+                    <Files className="w-3.5 h-3.5 shrink-0" />
+                    <span>{batchFileEntries.length} Dosya Yüklü</span>
+                  </span>
+                  <span className="text-xs font-extrabold text-slate-900 dark:text-white">
+                    Toplam {batchReports.length} Sporcu
+                    {distinctBatchDates.length > 0 && (
+                      <span className="font-semibold text-slate-600 dark:text-slate-300 ml-1.5">
+                        · Dosya Tarihleri: {distinctBatchDates.join(' · ')}
+                      </span>
+                    )}
+                  </span>
+                  {batchCollectiveEvalInfo && (
+                    <span className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-black inline-flex items-center gap-1.5 tabular-nums">
+                      <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        Toplu Grup Ortalaması: %{batchCollectiveEvalInfo.averageScore} ({batchCollectiveEvalInfo.athleteCount} Sporcu)
+                      </span>
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => addBatchFileInputRef.current?.click()}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
+                  >
+                    <Plus className="w-3.5 h-3.5 shrink-0" />
+                    <span>Ek Dosya Ekle</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleEvaluateCollectiveBatchAverages}
+                    disabled={batchReports.length === 0}
+                    className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs disabled:opacity-50"
+                    title="Farklı tarihlerdeki tüm yüklü dosyaları tek grup havuzunda değerlendirip toplu ortalamayı hesaplar; her karnedeki dosya tarihini korur"
+                  >
+                    <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      Toplu Ortalama Değerlendirmesi Yap ({selectedBatchReports.length > 0 ? selectedBatchReports.length : batchReports.length})
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleClearBatchFiles}
+                    className="px-2.5 py-1.5 rounded-xl border border-rose-200 dark:border-rose-800 bg-white hover:bg-rose-50 dark:bg-slate-900 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                    title="Yüklü dosya kuyruğunu temizle"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>Temizle</span>
+                  </button>
+                </div>
+              </div>
+
+              {batchFileEntries.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {batchFileEntries.map((entry, idx) => {
+                    const entryDateValue = entry.dates[0] || '';
+                    const isoPickerVal = (() => {
+                      const normalized = parseDateString(entryDateValue);
+                      const parts = normalized.split('.');
+                      if (parts.length === 3 && parts[2].length === 4) {
+                        return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+                      }
+                      return '';
+                    })();
+                    return (
+                      <div
+                        key={entry.entryId}
+                        className="inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-indigo-200/80 dark:border-indigo-800/80 text-xs shadow-2xs"
+                      >
+                        <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 font-black text-[10px]">
+                          #{idx + 1}
+                        </span>
+                        <span
+                          className="font-bold text-slate-800 dark:text-slate-100 max-w-[180px] truncate"
+                          title={entry.fileName}
+                        >
+                          {entry.fileName}
+                        </span>
+                        <span className="text-[11px] font-sans tabular-nums text-slate-500 dark:text-slate-400">
+                          {entry.athleteCount} sporcu
+                        </span>
+                        <div
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-sky-50 dark:bg-sky-950/60 border border-sky-300 dark:border-sky-700 focus-within:ring-2 focus-within:ring-sky-500"
+                          title="Bu dosyadaki tüm sporcu karnelerinin ölçüm tarihini düzenleyin (GG.AA.YYYY)"
+                        >
+                          <label className="relative inline-flex items-center justify-center cursor-pointer text-sky-600 dark:text-sky-400 hover:text-sky-800">
+                            <Calendar className="w-3.5 h-3.5 shrink-0" />
+                            <input
+                              type="date"
+                              value={isoPickerVal}
+                              onChange={(e) => {
+                                if (!e.target.value) return;
+                                const formatted = parseDateString(e.target.value);
+                                handleUpdateBatchFileEntryDate(entry.entryId, formatted, true);
+                                notify(
+                                  `"${entry.fileName}" dosyasındaki ${entry.athleteCount} sporcunun ölçüm tarihi ${formatted} olarak güncellendi.`
+                                );
+                              }}
+                              aria-label={`${entry.fileName} ölçüm tarihi takvim seçici`}
+                              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                            />
+                          </label>
+                          <input
+                            type="text"
+                            value={entryDateValue}
+                            onChange={(e) =>
+                              handleUpdateBatchFileEntryDate(entry.entryId, e.target.value, false)
+                            }
+                            onBlur={(e) => {
+                              const val = e.target.value.trim();
+                              if (val) {
+                                handleUpdateBatchFileEntryDate(entry.entryId, val, true);
+                              }
+                            }}
+                            placeholder="GG.AA.YYYY"
+                            className="w-[82px] bg-transparent text-[11px] font-bold font-sans tabular-nums text-sky-800 dark:text-sky-200 focus:outline-none"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveBatchFileEntry(entry.entryId)}
+                          className="text-slate-400 hover:text-rose-600 p-0.5 rounded transition-colors cursor-pointer"
+                          title="Bu dosyayı ve sporcularını çıkar"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <p className="text-[11px] text-indigo-800 dark:text-indigo-200 font-medium">
+                Her dosyanın yanındaki tarih kutusundan ölçüm tarihini dilediğiniz gibi değiştirebilirsiniz; bu listedeki sporcuların karnelerinde burada yazılı olan tarih ölçüm tarihi olarak görünür.
+              </p>
+            </div>
+          )}
+
           {/* TOPLU ÖLÇÜM TARİHLERİ, SPOR BRANŞI & ANTRENMAN PLANI TAVSİYESİ DÜZENLEME PANELİ */}
           {(() => {
             const batchRefReport = batchReports[0] || currentReport;
             return (
               <div className="bg-sky-50/70 dark:bg-slate-800/70 rounded-2xl border border-sky-200/90 dark:border-slate-700 p-4 space-y-3 shadow-2xs">
+                {distinctBatchDates.length > 1 && (
+                  <div className="px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold text-emerald-800 dark:text-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span>
+                        Farklı Dosya Tarihleri Korunuyor: <strong>{distinctBatchDates.join(' · ')}</strong> — Aşağıdaki kutuya manuel müdahale etmediğiniz sürece her karnede kendi dosyasındaki tarih görünür.
+                      </span>
+                    </span>
+                  </div>
+                )}
                 <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-3">
                   {/* Left: Manual Measurement Date, Sport Branch & Gender Inputs */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 flex-1">
@@ -10229,6 +11044,19 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleEvaluateCollectiveBatchAverages}
+                disabled={batchReports.length === 0 || isGeneratingBatchPDF}
+                className="px-3.5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-black flex items-center justify-center gap-1.5 transition-all shadow-md cursor-pointer disabled:opacity-50"
+                title="Yüklü tüm dosya ve tarihlerdeki sporcuları bir arada değerlendirerek toplu grup ortalamasını hesapla (dosya tarihleri korunur)"
+              >
+                <BarChart3 className="w-4 h-4 shrink-0" />
+                <span>
+                  Toplu Ortalama Değerlendirmesi Yap ({selectedBatchReports.length > 0 ? selectedBatchReports.length : batchReports.length})
+                </span>
+              </button>
+
               <button
                 type="button"
                 onClick={handleCreateAndArchiveSelectedBatch}
@@ -10523,8 +11351,13 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
                             <div className="font-extrabold text-slate-900 dark:text-white">
                               {rep.athleteName}
                             </div>
-                            <div className="text-[10px] font-sans tabular-nums text-slate-500 dark:text-slate-400">
-                              {rep.athleteCode} · {displayDate}
+                            <div className="text-[10px] font-sans tabular-nums text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1">
+                              <span>{rep.athleteCode} · {displayDate}</span>
+                              {batchReportSourceFileMap.get(rep.id) && (
+                                <span className="px-1.5 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-semibold truncate max-w-[120px]">
+                                  {batchReportSourceFileMap.get(rep.id)}
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>

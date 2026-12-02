@@ -15,10 +15,14 @@ try {
   console.warn('[SportsFly Boot] Storage sanitation warning:', e);
 }
 
-// Reset chunk reload counter once app successfully executes main.tsx
+// Expire chunk reload cooldown only after stable boot window (60s)
 try {
   if (typeof window !== 'undefined') {
     sessionStorage.removeItem('sportsfly_chunk_reload_count');
+    const lastTs = parseInt(sessionStorage.getItem('sportsfly_last_chunk_reload_ts') || '0', 10);
+    if (lastTs && Date.now() - lastTs > 60000) {
+      sessionStorage.removeItem('sportsfly_last_chunk_reload_ts');
+    }
   }
 } catch (_) {}
 

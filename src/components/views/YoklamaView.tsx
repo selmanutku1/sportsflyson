@@ -9,6 +9,7 @@ import {
   MinusCircle,
   Save,
   Check,
+  CheckCheck,
   ChevronDown,
   Zap,
   Bot,
@@ -245,12 +246,19 @@ export const YoklamaView: React.FC = () => {
 
   const filteredMembers = getFilteredMembers();
 
-  // Stats
-  const totalMembers = selectedGroup?.members?.length || 0;
-  const presentCount = Object.values(attendanceState).filter(s => s === 'present').length;
-  const absentCount = Object.values(attendanceState).filter(s => s === 'absent').length;
-  const excusedCount = Object.values(attendanceState).filter(s => s === 'excused').length;
-  const unmarkedCount = totalMembers - (presentCount + absentCount + excusedCount);
+  // Stats (scoped strictly to current group's members)
+  const groupMembers = selectedGroup?.members || [];
+  const totalMembers = groupMembers.length;
+  const presentCount = groupMembers.filter(m => attendanceState[m.id] === 'present').length;
+  const absentCount = groupMembers.filter(m => attendanceState[m.id] === 'absent').length;
+  const excusedCount = groupMembers.filter(m => attendanceState[m.id] === 'excused').length;
+  const unmarkedCount = Math.max(0, totalMembers - (presentCount + absentCount + excusedCount));
+  const isAllPresent = totalMembers > 0 && presentCount === totalMembers;
+
+  const presentPercent = totalMembers > 0 ? Math.round((presentCount / totalMembers) * 100) : 0;
+  const presentBarWidth = totalMembers > 0 ? (presentCount / totalMembers) * 100 : 0;
+  const excusedBarWidth = totalMembers > 0 ? (excusedCount / totalMembers) * 100 : 0;
+  const absentBarWidth = totalMembers > 0 ? (absentCount / totalMembers) * 100 : 0;
 
   return (
     <div className="flex-1 p-4 lg:p-8 pt-6 overflow-y-auto w-full h-full">
@@ -431,24 +439,46 @@ export const YoklamaView: React.FC = () => {
             
             {/* Bulk Actions */}
             <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto">
-              <span className="text-xs font-semibold text-slate-500 mr-2 uppercase tracking-wider">Toplu İşlem:</span>
+              <span className="text-xs font-semibold text-slate-500 mr-1 uppercase tracking-wider">Toplu İşlem:</span>
               <button
+                type="button"
                 onClick={() => markAllAs('present')}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 font-medium text-xs transition-colors border border-emerald-200/50"
+                disabled={totalMembers === 0}
+                className={`flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl font-bold text-xs transition-all cursor-pointer active:scale-[0.98] disabled:opacity-50 ${
+                  isAllPresent
+                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 shadow-2xs'
+                    : 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs'
+                }`}
+                title="Gruptaki tüm sporcuları tek dokunuşla Katıldı olarak işaretle"
               >
-                <CheckCircle className="w-4 h-4" />
-                Herkes Geldi
+                <CheckCheck className="w-4 h-4 shrink-0" />
+                <span>Tümünü Seç</span>
+                {totalMembers > 0 && (
+                  <span
+                    className={`ml-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-extrabold tabular-nums ${
+                      isAllPresent
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-white/20 text-white'
+                    }`}
+                  >
+                    {isAllPresent ? 'Katıldı' : `${totalMembers}`}
+                  </span>
+                )}
               </button>
               <button
+                type="button"
                 onClick={() => markAllAs('absent')}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 font-medium text-xs transition-colors border border-rose-200/50"
+                disabled={totalMembers === 0}
+                className="flex items-center justify-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl bg-rose-50 text-rose-700 hover:bg-rose-100 font-semibold text-xs transition-colors border border-rose-200/70 cursor-pointer disabled:opacity-50"
               >
-                <XCircle className="w-4 h-4" />
-                Herkes Gelmedi
+                <XCircle className="w-4 h-4 shrink-0" />
+                <span>Herkes Gelmedi</span>
               </button>
               <button
+                type="button"
                 onClick={() => markAllAs(null)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 font-medium text-xs transition-colors border border-slate-200/80 ml-auto xl:ml-0"
+                disabled={totalMembers === 0}
+                className="flex items-center justify-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl bg-slate-100 text-slate-600 hover:bg-slate-200 font-semibold text-xs transition-colors border border-slate-200/80 ml-auto xl:ml-0 cursor-pointer disabled:opacity-50"
               >
                 Sıfırla
               </button>
@@ -459,19 +489,19 @@ export const YoklamaView: React.FC = () => {
           <div className="flex flex-wrap items-center divide-y sm:divide-y-0 sm:divide-x divide-slate-100 border-b border-slate-100 bg-white text-center">
             <div className="flex-1 min-w-[70px] py-3 px-2">
               <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">Mevcut</div>
-              <div className="text-base sm:text-lg font-bold text-slate-800">{totalMembers}</div>
+              <div className="text-base sm:text-lg font-bold text-slate-800 tabular-nums">{totalMembers}</div>
             </div>
             <div className="flex-1 min-w-[70px] py-3 px-2">
               <div className="text-[10px] font-bold text-emerald-500 uppercase tracking-wider mb-0.5">Katıldı</div>
-              <div className="text-base sm:text-lg font-bold text-emerald-600">{presentCount}</div>
+              <div className="text-base sm:text-lg font-bold text-emerald-600 tabular-nums">{presentCount}</div>
             </div>
             <div className="flex-1 min-w-[70px] py-3 px-2">
               <div className="text-[10px] font-bold text-rose-500 uppercase tracking-wider mb-0.5">Gelmedi</div>
-              <div className="text-base sm:text-lg font-bold text-rose-600">{absentCount}</div>
+              <div className="text-base sm:text-lg font-bold text-rose-600 tabular-nums">{absentCount}</div>
             </div>
             <div className="flex-1 min-w-[70px] py-3 px-2">
               <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">Bekleyen</div>
-              <div className="text-base sm:text-lg font-bold text-slate-600">{unmarkedCount}</div>
+              <div className="text-base sm:text-lg font-bold text-slate-600 tabular-nums">{unmarkedCount}</div>
             </div>
             <div className="w-full sm:w-auto px-4 py-2.5 sm:py-3 bg-amber-50/60 dark:bg-amber-950/20 text-left flex items-center justify-between sm:justify-start gap-2.5 border-t sm:border-t-0 border-amber-100">
               <div className="w-7 h-7 rounded-lg bg-amber-500/20 flex items-center justify-center text-amber-700 dark:text-amber-300 shrink-0">
@@ -481,10 +511,77 @@ export const YoklamaView: React.FC = () => {
                 <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-800 dark:text-amber-300 block">
                   Otomatik Sporpuan
                 </span>
-                <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-200 tabular-nums">
                   {presentCount > 0 ? `+${presentCount * 75} SP (Hazır)` : 'Yoklama bekleniyor'}
                 </span>
               </div>
+            </div>
+          </div>
+
+          {/* Mini Attendance Progress Bar */}
+          <div className="px-4 sm:px-5 py-3 bg-slate-50/70 border-b border-slate-100">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                  Katılım İstatistiği
+                </span>
+                <span className="text-xs font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-2 py-0.5 rounded-md tabular-nums">
+                  %{presentPercent}
+                </span>
+                <span className="text-xs text-slate-500 font-medium tabular-nums">
+                  ({presentCount}/{totalMembers} Katıldı)
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-semibold text-slate-600 tabular-nums">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                  Katıldı: {presentCount}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
+                  İzinli: {excusedCount}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
+                  Gelmedi: {absentCount}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-slate-300 shrink-0" />
+                  Bekleyen: {unmarkedCount}
+                </span>
+              </div>
+            </div>
+
+            <div
+              role="progressbar"
+              aria-label="Grup katılım oranı"
+              aria-valuenow={presentPercent}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              className="w-full h-2.5 rounded-full bg-slate-200/80 overflow-hidden flex"
+            >
+              {presentBarWidth > 0 && (
+                <div
+                  className="h-full bg-emerald-500 transition-all duration-300 ease-out"
+                  style={{ width: `${presentBarWidth}%` }}
+                  title={`Katıldı: ${presentCount}`}
+                />
+              )}
+              {excusedBarWidth > 0 && (
+                <div
+                  className="h-full bg-amber-400 transition-all duration-300 ease-out"
+                  style={{ width: `${excusedBarWidth}%` }}
+                  title={`İzinli: ${excusedCount}`}
+                />
+              )}
+              {absentBarWidth > 0 && (
+                <div
+                  className="h-full bg-rose-500 transition-all duration-300 ease-out"
+                  style={{ width: `${absentBarWidth}%` }}
+                  title={`Gelmedi: ${absentCount}`}
+                />
+              )}
             </div>
           </div>
 

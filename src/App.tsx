@@ -6,7 +6,6 @@ import { Sidebar } from './components/Sidebar';
 import { INITIAL_SPORCULAR } from './data/mockData';
 import { PackageAccessRestrictedView } from './components/views/PackageAccessRestrictedView';
 import { LoginView } from './components/LoginView';
-import { IntegrationSelectorView } from './components/views/IntegrationSelectorView';
 import { PointEarnedPushToast } from './components/notifications/PointEarnedPushToast';
 import { ReminderPushToast } from './components/notifications/ReminderPushToast';
 import { RealUserApprovedPushToast } from './components/notifications/RealUserApprovedPushToast';
@@ -40,7 +39,9 @@ import { initCapacitorMobileBridge, isNativeCapacitorApp } from './utils/mobileB
 import { SporcuItem } from './types';
 
 // Lazy-loaded view modules for instant initial load & code splitting
-import { DashboardView } from './components/views/DashboardView';
+const DashboardView = lazy(() =>
+  import('./components/views/DashboardView').then((m) => ({ default: m.DashboardView }))
+);
 const SporsepetiUserView = lazy(() =>
   import('./components/views/SporsepetiUserView').then((m) => ({ default: m.SporsepetiUserView }))
 );
@@ -147,8 +148,12 @@ const DosyaHavuzuView = lazy(() =>
     default: m.DosyaHavuzuView,
   }))
 );
-import { EntegrasyonlarView } from './components/views/EntegrasyonlarView';
-import { PaketlerView } from './components/views/PaketlerView';
+const EntegrasyonlarView = lazy(() =>
+  import('./components/views/EntegrasyonlarView').then((m) => ({ default: m.EntegrasyonlarView }))
+);
+const PaketlerView = lazy(() =>
+  import('./components/views/PaketlerView').then((m) => ({ default: m.PaketlerView }))
+);
 const OnKayitView = lazy(() =>
   import('./components/views/OnKayitView').then((m) => ({ default: m.OnKayitView }))
 );
@@ -1108,7 +1113,11 @@ export default function App() {
   };
 
   if (!isAuthenticated) {
-    return <LoginView onLoginSuccess={handleLoginSuccess} />;
+    return (
+      <AppErrorBoundary fallbackTitle="Giriş Ekranı Yeniden Yükleniyor">
+        <LoginView onLoginSuccess={handleLoginSuccess} />
+      </AppErrorBoundary>
+    );
   }
 
   return (

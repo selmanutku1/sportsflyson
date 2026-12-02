@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, Suspense, lazy } from 'react';
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../../firebase';
 import {
@@ -35,13 +35,31 @@ import {
 } from 'lucide-react';
 import { EntegrasyonItem, NavPage } from '../../types';
 import { getStoredIntegrations, saveStoredIntegrations } from '../../data/entegrasyonlarData';
-import { SporpuanSporcuDegerlendirmeView } from './sporpuan/SporpuanSporcuDegerlendirmeView';
-import { TurnuvaYonetimiView } from './moduller/TurnuvaYonetimiView';
-import { EnvanterYonetimiView } from './moduller/EnvanterYonetimiView';
-import { SportsFlyLabView } from './moduller/SportsFlyLabView';
-import { ClubWebsiteBuilderView } from './moduller/ClubWebsiteBuilderView';
-import { SportsFlyIntelligenceView } from './moduller/SportsFlyIntelligenceView';
-import { SportsFlyStudioView } from './moduller/SportsFlyStudioView';
+const SporpuanSporcuDegerlendirmeView = lazy(() =>
+  import('./sporpuan/SporpuanSporcuDegerlendirmeView').then((m) => ({
+    default: m.SporpuanSporcuDegerlendirmeView,
+  }))
+);
+const TurnuvaYonetimiView = lazy(() =>
+  import('./moduller/TurnuvaYonetimiView').then((m) => ({ default: m.TurnuvaYonetimiView }))
+);
+const EnvanterYonetimiView = lazy(() =>
+  import('./moduller/EnvanterYonetimiView').then((m) => ({ default: m.EnvanterYonetimiView }))
+);
+const SportsFlyLabView = lazy(() =>
+  import('./moduller/SportsFlyLabView').then((m) => ({ default: m.SportsFlyLabView }))
+);
+const ClubWebsiteBuilderView = lazy(() =>
+  import('./moduller/ClubWebsiteBuilderView').then((m) => ({ default: m.ClubWebsiteBuilderView }))
+);
+const SportsFlyIntelligenceView = lazy(() =>
+  import('./moduller/SportsFlyIntelligenceView').then((m) => ({
+    default: m.SportsFlyIntelligenceView,
+  }))
+);
+const SportsFlyStudioView = lazy(() =>
+  import('./moduller/SportsFlyStudioView').then((m) => ({ default: m.SportsFlyStudioView }))
+);
 import { SportsFlyVectorMark } from '../SportsFlyLogo';
 import { getStoredUserProfile } from '../../data/userProfile';
 import { isSuperAdminUser } from '../../data/packagePermissions';
@@ -467,18 +485,27 @@ export const EntegrasyonlarView: React.FC<EntegrasyonlarViewProps> = ({
           </div>
         )}
 
-        {activeSubModule === 'sportsfly-lab' && <SportsFlyLabView onToast={onToast} onLogout={onLogout} />}
-        {activeSubModule === 'sporpuan' && <SporpuanSporcuDegerlendirmeView onToast={onToast} />}
-        {activeSubModule === 'turnuva' && <TurnuvaYonetimiView onToast={onToast} />}
-        {activeSubModule === 'envanter' && <EnvanterYonetimiView onToast={onToast} />}
-        {activeSubModule === 'kulup-web-sitesi' && <ClubWebsiteBuilderView onToast={onToast} onLogout={onLogout} />}
-        {activeSubModule === 'sportsfly-intelligence' && <SportsFlyIntelligenceView onToast={onToast} />}
-        {activeSubModule === 'sportsfly-studio' && (
-          <SportsFlyStudioView
-            onToast={onToast}
-            onBackToIntegrations={() => setActiveSubModule(null)}
-          />
-        )}
+        <Suspense
+          fallback={
+            <div className="p-6 space-y-4 animate-pulse">
+              <div className="h-16 rounded-2xl bg-slate-200/70 dark:bg-slate-800/60 w-full" />
+              <div className="h-72 rounded-2xl bg-slate-200/70 dark:bg-slate-800/60 w-full" />
+            </div>
+          }
+        >
+          {activeSubModule === 'sportsfly-lab' && <SportsFlyLabView onToast={onToast} onLogout={onLogout} />}
+          {activeSubModule === 'sporpuan' && <SporpuanSporcuDegerlendirmeView onToast={onToast} />}
+          {activeSubModule === 'turnuva' && <TurnuvaYonetimiView onToast={onToast} />}
+          {activeSubModule === 'envanter' && <EnvanterYonetimiView onToast={onToast} />}
+          {activeSubModule === 'kulup-web-sitesi' && <ClubWebsiteBuilderView onToast={onToast} onLogout={onLogout} />}
+          {activeSubModule === 'sportsfly-intelligence' && <SportsFlyIntelligenceView onToast={onToast} />}
+          {activeSubModule === 'sportsfly-studio' && (
+            <SportsFlyStudioView
+              onToast={onToast}
+              onBackToIntegrations={() => setActiveSubModule(null)}
+            />
+          )}
+        </Suspense>
       </div>
     );
   }

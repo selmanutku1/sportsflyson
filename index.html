@@ -82,30 +82,65 @@
       }
     }
     </script>
-    <!-- Global Window Error & Vite Preload Failure Trap -->
+    <!-- Global Window Error & Vite Preload Failure Trap (Rate-Limit Safe) -->
     <script>
       window.__sportsfly_boot_start = Date.now();
-      window.addEventListener('vite:preloadError', function(event) {
-        console.warn('[SportsFly] Vite preload error detected, refreshing stale chunks...', event);
-        var reloadCount = parseInt(sessionStorage.getItem('sportsfly_chunk_reload_count') || '0', 10);
-        if (reloadCount < 2) {
-          sessionStorage.setItem('sportsfly_chunk_reload_count', (reloadCount + 1).toString());
-          window.location.reload();
-        }
-      });
+      (function () {
+        var RELOAD_TS_KEY = 'sportsfly_last_chunk_reload_ts';
+        var showRecoveryFallback = function (reasonText) {
+          var root = document.getElementById('root');
+          if (!root || root.children.length > 0) return;
+          root.innerHTML =
+            '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b1320;color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;padding:24px;text-align:center;">' +
+              '<div style="max-width:420px;width:100%;background:#1e293b;border:1px solid #334155;border-radius:16px;padding:28px;box-shadow:0 20px 25px -5px rgba(0,0,0,0.45);">' +
+                '<div style="font-size:28px;margin-bottom:10px;">⚠️</div>' +
+                '<h2 style="font-size:17px;font-weight:700;margin:0 0 8px;">SportsFly Paneli Yüklenemedi</h2>' +
+                '<p style="font-size:13px;color:#94a3b8;line-height:1.5;margin:0 0 18px;">' + reasonText + '</p>' +
+                '<button onclick="window.location.reload()" style="width:100%;padding:11px 18px;background:#2563eb;color:#fff;border:none;border-radius:10px;font-weight:700;font-size:14px;cursor:pointer;">Paneli Yeniden Yükle</button>' +
+              '</div>' +
+            '</div>';
+        };
 
-      window.addEventListener('error', function(e) {
-        if (e && e.message && (
-          e.message.indexOf('Failed to fetch dynamically imported module') !== -1 ||
-          e.message.indexOf('Importing a module script failed') !== -1
-        )) {
-          var reloadCount = parseInt(sessionStorage.getItem('sportsfly_chunk_reload_count') || '0', 10);
-          if (reloadCount < 2) {
-            sessionStorage.setItem('sportsfly_chunk_reload_count', (reloadCount + 1).toString());
-            window.location.reload();
+        var attemptSingleSafeReload = function () {
+          try {
+            var now = Date.now();
+            var lastTs = parseInt(sessionStorage.getItem(RELOAD_TS_KEY) || '0', 10);
+            if (!lastTs || now - lastTs > 60000) {
+              sessionStorage.setItem(RELOAD_TS_KEY, String(now));
+              window.location.reload();
+              return true;
+            }
+          } catch (_) {}
+          return false;
+        };
+
+        window.addEventListener('vite:preloadError', function (event) {
+          console.warn('[SportsFly] Vite preload error detected:', event);
+          if (!attemptSingleSafeReload()) {
+            showRecoveryFallback('Geçici bağlantı veya hız sınırı nedeniyle modül yüklenemedi. Kısa bir süre bekleyip tekrar deneyin.');
           }
-        }
-      });
+        });
+
+        window.addEventListener('error', function (e) {
+          var msg = e && e.message ? String(e.message) : '';
+          var isModuleFetchErr =
+            msg.indexOf('Failed to fetch dynamically imported module') !== -1 ||
+            msg.indexOf('Importing a module script failed') !== -1 ||
+            (e && e.target && e.target.tagName === 'SCRIPT');
+          if (isModuleFetchErr) {
+            if (!attemptSingleSafeReload()) {
+              showRecoveryFallback('Uygulama dosyaları yüklenirken geçici bir ağ veya sunucu yoğunluğu oluştu.');
+            }
+          }
+        }, true);
+
+        setTimeout(function () {
+          var root = document.getElementById('root');
+          if (root && root.children.length === 0) {
+            showRecoveryFallback('Arayüz beklenenden uzun sürdü. Aşağıdaki butona basarak paneli yeniden açabilirsiniz.');
+          }
+        }, 8000);
+      })();
     </script>
   </head>
   <body class="bg-[#f3f6fb] text-slate-800 antialiased font-sans selection:bg-blue-100 selection:text-blue-900">
