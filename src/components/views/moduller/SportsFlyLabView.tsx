@@ -1295,6 +1295,86 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
         ? activeTemplate.defaultSecondaryHex
         : activePaletteObj.secondaryHex;
 
+  const QUICK_BRANCH_OPTIONS = [
+    'Voleybol',
+    'Basketbol',
+    'Futbol',
+    'Yüzme',
+    'Genel Spor Gelişimi',
+    'Tenis',
+    'Jimnastik',
+    'Atletizm',
+    'Hentbol',
+  ];
+
+  const parseDualBranchTokens = (branchStr: string): string[] => {
+    return (branchStr || '')
+      .split('/')
+      .map((part) => part.trim())
+      .filter(Boolean);
+  };
+
+  const formatDualBranchValue = (tokens: string[]): string => {
+    const unique: string[] = [];
+    tokens.forEach((t) => {
+      const clean = t.trim();
+      if (!clean) return;
+      if (!unique.some((u) => u.toLocaleLowerCase('tr-TR') === clean.toLocaleLowerCase('tr-TR'))) {
+        unique.push(clean);
+      }
+    });
+    return unique.slice(0, 2).join('/');
+  };
+
+  const toggleDualBranchSelection = (currentValue: string, clickedBranch: string): string => {
+    const clickedClean = clickedBranch.trim();
+    const clickedLower = clickedClean.toLocaleLowerCase('tr-TR');
+    const tokens = parseDualBranchTokens(currentValue);
+
+    const existingIdx = tokens.findIndex(
+      (t) =>
+        t.toLocaleLowerCase('tr-TR') === clickedLower ||
+        t.toLocaleLowerCase('tr-TR').startsWith(clickedLower)
+    );
+    if (existingIdx !== -1) {
+      if (tokens.length > 1) {
+        return formatDualBranchValue(tokens.filter((_, idx) => idx !== existingIdx));
+      }
+      return tokens[0];
+    }
+
+    if (clickedLower === 'genel spor gelişimi') {
+      return 'Genel Spor Gelişimi';
+    }
+
+    const nonDefaultTokens = tokens.filter((t) => {
+      const low = t.toLocaleLowerCase('tr-TR');
+      return (
+        low !== 'genel spor gelişimi' &&
+        low !== 'çoklu branş gelişim' &&
+        low !== 'çoklu branş' &&
+        low !== 'atletik gelişim'
+      );
+    });
+
+    if (nonDefaultTokens.length === 0) {
+      return clickedClean;
+    }
+    if (nonDefaultTokens.length === 1) {
+      return formatDualBranchValue([nonDefaultTokens[0], clickedClean]);
+    }
+    return formatDualBranchValue([nonDefaultTokens[1], clickedClean]);
+  };
+
+  const isBranchTokenSelected = (currentValue: string, branchOption: string): boolean => {
+    const optLower = branchOption.trim().toLocaleLowerCase('tr-TR');
+    return parseDualBranchTokens(currentValue).some(
+      (t) =>
+        t.toLocaleLowerCase('tr-TR') === optLower ||
+        t.toLocaleLowerCase('tr-TR').startsWith(optLower)
+    );
+  };
+
   const [openHeaderMenu, setOpenHeaderMenu] = useState<
     'excel' | 'karne' | 'panels' | 'export' | 'report-download' | 'batchSamples' | 'templates' | 'clubColors' | 'pages' | null
   >(null);
@@ -8295,10 +8375,11 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
               <span className="font-bold text-slate-600">Branş:</span>
               <input
                 type="text"
+                list="sportsfly-branch-options"
                 value={currentReport.sportBranch}
                 onChange={(e) => handleUpdateMeasurementDates({ sportBranch: e.target.value }, true)}
-                placeholder="Örn: Voleybol"
-                className="w-36 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                placeholder="Örn: Basketbol/Voleybol"
+                className="w-40 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
               />
             </div>
           </div>
@@ -9627,19 +9708,22 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
                       list="sportsfly-branch-options"
                       value={currentReport.sportBranch}
                       onChange={(e) => handleUpdateMeasurementDates({ sportBranch: e.target.value }, true)}
-                      placeholder="Örn: Voleybol / Çoklu Branş"
+                      placeholder="Örn: Basketbol/Voleybol"
                       className="w-full px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-extrabold text-indigo-700 dark:text-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                     <datalist id="sportsfly-branch-options">
-                      <option value="Voleybol / Çoklu Branş Gelişim" />
-                      <option value="Basketbol / Atletik Gelişim" />
-                      <option value="Futbol / Hız & Çeviklik" />
-                      <option value="Yüzme / Kardiyovasküler" />
+                      <option value="Basketbol/Voleybol" />
+                      <option value="Futbol/Basketbol" />
+                      <option value="Voleybol/Atletizm" />
+                      <option value="Voleybol" />
+                      <option value="Basketbol" />
+                      <option value="Futbol" />
+                      <option value="Yüzme" />
                       <option value="Genel Spor Gelişimi" />
-                      <option value="Tenis / Reaksiyon & Koordinasyon" />
-                      <option value="Jimnastik / Esneklik & Denge" />
-                      <option value="Hentbol / Çeviklik & Güç" />
-                      <option value="Atletizm / Sürat & Patlayıcı Güç" />
+                      <option value="Tenis" />
+                      <option value="Jimnastik" />
+                      <option value="Hentbol" />
+                      <option value="Atletizm" />
                     </datalist>
                   </div>
 
@@ -9725,40 +9809,36 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
                 </div>
               </div>
 
-              {/* Quick Branch Preset Badges */}
+              {/* Quick Dual-Branch Preset Badges */}
               <div className="pt-2 border-t border-sky-200/60 dark:border-slate-700/60 flex flex-wrap items-center gap-1.5">
                 <span className="text-[10px] font-extrabold text-slate-500 uppercase tracking-wide mr-1">
-                  Hızlı Branş Seçimi:
+                  Hızlı Branş Seçimi (Çift Seçilebilir · / ile Bölünür):
                 </span>
-                {[
-                  'Voleybol',
-                  'Basketbol',
-                  'Futbol',
-                  'Yüzme',
-                  'Genel Spor Gelişimi',
-                  'Tenis',
-                  'Jimnastik',
-                  'Atletizm',
-                ].map((branch) => {
-                  const isActive = currentReport.sportBranch.toLowerCase().startsWith(branch.toLowerCase());
+                {QUICK_BRANCH_OPTIONS.map((branch) => {
+                  const isActive = isBranchTokenSelected(currentReport.sportBranch, branch);
                   return (
                     <button
                       key={branch}
                       type="button"
                       onClick={() => {
-                        handleUpdateMeasurementDates({ sportBranch: branch }, true);
-                        notify(`Spor branşı "${branch}" olarak tüm gruba ve toplu karnelere uygulandı.`);
+                        const nextBranch = toggleDualBranchSelection(currentReport.sportBranch, branch);
+                        handleUpdateMeasurementDates({ sportBranch: nextBranch }, true);
+                        notify(`Spor branşı "${nextBranch}" olarak tüm gruba ve toplu karnelere uygulandı.`);
                       }}
-                      className={`px-2 py-0.5 rounded-md text-[10.5px] font-extrabold transition-all cursor-pointer ${
+                      className={`px-2 py-0.5 rounded-md text-[10.5px] font-extrabold inline-flex items-center gap-1 transition-all cursor-pointer ${
                         isActive
                           ? 'bg-indigo-600 text-white shadow-2xs'
                           : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 hover:border-indigo-400'
                       }`}
                     >
-                      {branch}
+                      {isActive && <Check className="w-3 h-3 shrink-0" />}
+                      <span>{branch}</span>
                     </button>
                   );
                 })}
+                <span className="ml-auto text-[10.5px] font-bold text-indigo-700 dark:text-indigo-300">
+                  Karne Gösterimi: <strong>{currentReport.sportBranch}</strong>
+                </span>
               </div>
             </div>
           </div>
@@ -10847,7 +10927,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
                         list="sportsfly-branch-options"
                         value={batchRefReport?.sportBranch || currentReport.sportBranch}
                         onChange={(e) => handleUpdateMeasurementDates({ sportBranch: e.target.value }, true)}
-                        placeholder="Örn: Voleybol"
+                        placeholder="Örn: Basketbol/Voleybol"
                         className="w-full px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-extrabold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
                       />
                     </div>
@@ -10933,41 +11013,37 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
                   </div>
                 </div>
 
-                {/* Quick Branch Preset Badges */}
+                {/* Quick Dual-Branch Preset Badges */}
                 <div className="pt-2.5 border-t border-sky-200/70 dark:border-slate-700/60 flex flex-wrap items-center gap-1.5">
                   <span className="text-[10px] font-extrabold text-slate-500 uppercase tracking-wide mr-1">
-                    Hızlı Branş Seçimi:
+                    Hızlı Branş Seçimi (Çift Seçilebilir · / ile Bölünür):
                   </span>
-                  {[
-                    'Voleybol',
-                    'Basketbol',
-                    'Futbol',
-                    'Yüzme',
-                    'Genel Spor Gelişimi',
-                    'Tenis',
-                    'Jimnastik',
-                    'Atletizm',
-                  ].map((branch) => {
-                    const activeBranchStr = (batchRefReport?.sportBranch || currentReport.sportBranch || '').toLowerCase();
-                    const isActive = activeBranchStr.startsWith(branch.toLowerCase());
+                  {QUICK_BRANCH_OPTIONS.map((branch) => {
+                    const activeBranchStr = batchRefReport?.sportBranch || currentReport.sportBranch || '';
+                    const isActive = isBranchTokenSelected(activeBranchStr, branch);
                     return (
                       <button
                         key={branch}
                         type="button"
                         onClick={() => {
-                          handleUpdateMeasurementDates({ sportBranch: branch }, true);
-                          notify(`Spor branşı "${branch}" olarak listedeki tüm sporcu karnelerine uygulandı.`);
+                          const nextBranch = toggleDualBranchSelection(activeBranchStr, branch);
+                          handleUpdateMeasurementDates({ sportBranch: nextBranch }, true);
+                          notify(`Spor branşı "${nextBranch}" olarak listedeki tüm sporcu karnelerine uygulandı.`);
                         }}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-all cursor-pointer ${
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 transition-all cursor-pointer ${
                           isActive
-                            ? 'bg-slate-700 text-white shadow-2xs'
+                            ? 'bg-indigo-600 text-white shadow-2xs'
                             : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 hover:border-sky-400'
                         }`}
                       >
-                        {branch}
+                        {isActive && <Check className="w-3 h-3 shrink-0" />}
+                        <span>{branch}</span>
                       </button>
                     );
                   })}
+                  <span className="ml-auto text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
+                    Karne Gösterimi: <strong>{batchRefReport?.sportBranch || currentReport.sportBranch}</strong>
+                  </span>
                 </div>
               </div>
             );
@@ -13318,7 +13394,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
 
                 <div>
                   <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Branş / Grup
+                    Branş / Grup (Çift Seçilebilir)
                   </label>
                   <input
                     type="text"
@@ -13326,9 +13402,34 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
                     onChange={(e) =>
                       setNewAthleteForm({ ...newAthleteForm, sportBranch: e.target.value })
                     }
-                    placeholder="Örn: Futbol / U12 Gelişim"
+                    placeholder="Örn: Basketbol/Voleybol"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
                   />
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {QUICK_BRANCH_OPTIONS.map((branch) => {
+                      const isActive = isBranchTokenSelected(newAthleteForm.sportBranch, branch);
+                      return (
+                        <button
+                          key={branch}
+                          type="button"
+                          onClick={() =>
+                            setNewAthleteForm({
+                              ...newAthleteForm,
+                              sportBranch: toggleDualBranchSelection(newAthleteForm.sportBranch, branch),
+                            })
+                          }
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                            isActive
+                              ? 'bg-indigo-600 text-white'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
+                          }`}
+                        >
+                          {isActive && <Check className="w-2.5 h-2.5 shrink-0" />}
+                          <span>{branch}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">

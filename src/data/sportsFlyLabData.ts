@@ -3239,24 +3239,30 @@ export function calculateBranchReferenceScore(report: SportsFlyLabReport): Branc
     };
   }
 
-  // 1. Determine clean primary branch title
+  // 1. Determine clean primary branch title (respecting first token when dual-selected, e.g. Basketbol/Voleybol)
   const rawBranch = (report.sportBranch || 'Genel Spor Gelişimi').trim();
-  let primaryBranch = 'Genel Spor';
+  const firstToken = rawBranch.split('/')[0].split('-')[0].trim();
+  const matchBranchName = (text: string): string | null => {
+    const low = text.toLowerCase();
+    if (low.includes('voleybol') || low.includes('volleyball')) return 'Voleybol';
+    if (low.includes('basketbol') || low.includes('basketball')) return 'Basketbol';
+    if (low.includes('futbol') || low.includes('football') || low.includes('soccer')) return 'Futbol';
+    if (low.includes('yüzme') || low.includes('yuzme') || low.includes('swimming')) return 'Yüzme';
+    if (low.includes('hentbol') || low.includes('handball')) return 'Hentbol';
+    if (low.includes('tenis') || low.includes('tennis')) return 'Tenis';
+    if (low.includes('atletizm') || low.includes('athletics')) return 'Atletizm';
+    if (low.includes('jimnastik') || low.includes('gymnastics')) return 'Jimnastik';
+    return null;
+  };
   const bLower = rawBranch.toLowerCase();
+  let primaryBranch =
+    matchBranchName(firstToken) ||
+    matchBranchName(rawBranch) ||
+    (rawBranch && !bLower.includes('genel') && !bLower.includes('öğrenci') && !bLower.includes('ad soyad')
+      ? firstToken
+      : 'Genel Spor');
 
-  if (bLower.includes('voleybol') || bLower.includes('volleyball')) primaryBranch = 'Voleybol';
-  else if (bLower.includes('basketbol') || bLower.includes('basketball')) primaryBranch = 'Basketbol';
-  else if (bLower.includes('futbol') || bLower.includes('football') || bLower.includes('soccer')) primaryBranch = 'Futbol';
-  else if (bLower.includes('yüzme') || bLower.includes('yuzme') || bLower.includes('swimming')) primaryBranch = 'Yüzme';
-  else if (bLower.includes('hentbol') || bLower.includes('handball')) primaryBranch = 'Hentbol';
-  else if (bLower.includes('tenis') || bLower.includes('tennis')) primaryBranch = 'Tenis';
-  else if (bLower.includes('atletizm') || bLower.includes('athletics')) primaryBranch = 'Atletizm';
-  else if (bLower.includes('jimnastik') || bLower.includes('gymnastics')) primaryBranch = 'Jimnastik';
-  else if (rawBranch && !bLower.includes('genel') && !bLower.includes('öğrenci') && !bLower.includes('ad soyad')) {
-    primaryBranch = rawBranch.split('/')[0].split('-')[0].trim();
-  }
-
-  const branchTitle = `${primaryBranch} Referans Puanı`;
+  const branchTitle = `${rawBranch || primaryBranch} Referans Puanı`;
 
   // 2. Motor Performance Percentiles (yalnızca ölçülen testler)
   const validMotors = getDisplayedMotorPerformance(report);
