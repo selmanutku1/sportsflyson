@@ -957,7 +957,9 @@ export async function downloadReportsAsPdfZip(options: {
       });
 
       const baseSafeName = (rep.athleteName || `Sporcu_${i + 1}`)
-        .replace(/[\/\\?%*:|"<>]/g, '_')
+        .replace(/[\/\\?%*:|"<>]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .replace(/^\.+|\.+$/g, '')
         .trim();
       const prevCount = usedNames.get(baseSafeName) || 0;
       usedNames.set(baseSafeName, prevCount + 1);
@@ -1013,7 +1015,7 @@ const TURKISH_CHAR_MAP: Record<string, string> = {
  */
 export function sanitizeMobileSafePdfFileName(
   rawName: string,
-  prefix: string = 'SportsFly_Mobil'
+  prefix: string = ''
 ): string {
   const withoutExt = (rawName || 'Karne').replace(/\.pdf$/i, '');
   const mapped = withoutExt
@@ -1188,7 +1190,7 @@ export async function exportReportPagesToMobileA4Pdf(options: {
   const {
     pageIds,
     rawName,
-    filePrefix = 'SportsFly_Mobil',
+    filePrefix = '',
     pixelRatio = 1.75,
     jpegQuality = 0.86,
     forceSinglePagePerElement = true,
@@ -1266,7 +1268,7 @@ export async function exportContainerToMobileSmartA4Pdf(options: {
   const {
     containerEl,
     rawName,
-    filePrefix = 'SportsFly_Mobil',
+    filePrefix = '',
     pixelRatio = 1.75,
     jpegQuality = 0.86,
   } = options;

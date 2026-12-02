@@ -1548,6 +1548,32 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
   const effectiveAnalysisFirmName =
     activeCompanyProfile?.companyName || 'ROTA PERFORMANS';
 
+  const sanitizeDownloadSegment = (raw: string, fallback: string): string => {
+    const cleaned = (raw || '')
+      .replace(/[\/\\?%*:|"<>]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return cleaned || fallback;
+  };
+
+  const buildSchoolKarneZipFileName = (schoolName?: string): string => {
+    const rawFirm = (effectiveAnalysisFirmName || '').trim();
+    const firmPrefix =
+      !rawFirm || /rota\s*performans/i.test(rawFirm)
+        ? 'Rota Performans'
+        : sanitizeDownloadSegment(rawFirm, 'Rota Performans');
+    const safeSchool = sanitizeDownloadSegment(
+      schoolName || effectiveClubName || 'Spor Okulu',
+      'Spor Okulu'
+    );
+    return `${firmPrefix}&${safeSchool}.zip`;
+  };
+
+  const buildAthleteReportFileName = (athleteName?: string, ext: string = 'pdf'): string => {
+    const cleanName = sanitizeDownloadSegment(athleteName || 'Sporcu', 'Sporcu');
+    return `${cleanName}.${ext}`;
+  };
+
   const activeAiAnalysis: LabAiPerformanceAnalysis =
     currentReport.aiRecommendations || analyzeLabPerformanceMetrics(currentReport);
 
@@ -2162,8 +2188,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
         combinedBuilder.save(fileName);
         notify(`${preparedList.length} arşiv karnesi tek bir birleşik A4 PDF dosyası olarak indirildi.`);
       } else {
-        const safeZipPrefix = resolvedSchoolTitle.replace(/[\/\\?%*:|"<>]/g, '_').trim();
-        const zipFileName = `${safeZipPrefix} — Karne Arşivi (${preparedList.length} Karne).zip`;
+        const zipFileName = buildSchoolKarneZipFileName(resolvedSchoolTitle);
 
         await downloadReportsAsPdfZip({
           reports: preparedList.map((entry, i) => ({
@@ -3637,9 +3662,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
         );
         notify(`${brandedBatch.length} sporcunun karnesi tek bir birleşik A4 PDF dosyası olarak indirildi.`);
       } else {
-        const schoolName = persistedBranding.schoolName || batchGroupTitle || 'SportsFly Spor Kulübü';
-        const safeSchoolName = schoolName.replace(/[\/\\?%*:|"<>]/g, '_').trim();
-        const zipFileName = `${safeSchoolName} — Karne Arşivi.zip`;
+        const zipFileName = buildSchoolKarneZipFileName(resolvedSchool);
 
         await downloadReportsAsPdfZip({
           reports: brandedBatch.map((athlete, i) => ({
@@ -3785,16 +3808,14 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
     }
 
     try {
-      const safeName = currentReport.athleteName.replace(/\s+/g, '_');
+      const athleteOnlyPdfName = buildAthleteReportFileName(currentReport.athleteName, 'pdf');
       let pageIds: string[] = [];
-      let fileName = '';
+      const fileName = athleteOnlyPdfName;
 
       if (reportCardFormat === 'parent-athlete') {
         pageIds = ['sportsfly-lab-parent-athlete-page'];
-        fileName = `SportsFly_Veli_ve_Sporcu_Karnesi_${safeName}.pdf`;
       } else if (reportCardFormat === 'coach-club') {
         pageIds = ['sportsfly-lab-coach-club-page'];
-        fileName = `SportsFly_Antrenor_ve_Kulup_Karnesi_${safeName}.pdf`;
       } else {
         const candidatePageIds = [
           'sportsfly-lab-page-bodymap',
@@ -3814,7 +3835,6 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
         if (pageIds.length === 0) {
           const printArea = document.getElementById('sportsfly-lab-print-area');
           if (printArea) {
-            fileName = `SportsFly_Lab_Karne_${safeName}.pdf`;
             await exportContainerToSmartA4Pdf({
               containerEl: printArea,
               fileName,
@@ -3824,8 +3844,6 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
           }
           throw new Error('Karne sayfaları DOM üzerinde bulunamadı.');
         }
-
-        fileName = `SportsFly_Lab_Tum_Karne_${safeName}.pdf`;
       }
 
       await exportReportPagesToA4Pdf({
@@ -3878,14 +3896,12 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
 
     try {
       let pageIds: string[] = [];
-      let filePrefix = 'SportsFly_Mobil';
+      const filePrefix = '';
 
       if (reportCardFormat === 'parent-athlete') {
         pageIds = ['sportsfly-lab-parent-athlete-page'];
-        filePrefix = 'SportsFly_Veli_Mobil';
       } else if (reportCardFormat === 'coach-club') {
         pageIds = ['sportsfly-lab-coach-club-page'];
-        filePrefix = 'SportsFly_Antrenor_Mobil';
       } else {
         const candidatePageIds = [
           'sportsfly-lab-page-bodymap',
@@ -3907,7 +3923,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
             const res = await exportContainerToMobileSmartA4Pdf({
               containerEl: printArea,
               rawName: currentReport.athleteName,
-              filePrefix: 'SportsFly_Mobil',
+              filePrefix: '',
               pixelRatio: 1.75,
               jpegQuality: 0.86,
             });
@@ -3984,7 +4000,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
   }
 
   const getKarnePagesMeta = (): KarnePageMeta[] => {
-    const safeName = (currentReport.athleteName || 'Sporcu').trim().replace(/\s+/g, '_');
+    const cleanAthleteName = sanitizeDownloadSegment(currentReport.athleteName || 'Sporcu', 'Sporcu');
 
     if (reportCardFormat === 'parent-athlete') {
       return [
@@ -3993,7 +4009,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
           pageNumber: 1,
           title: 'Veli ve Sporcu Karnesi',
           subtitle: 'Sporcu ve veli odaklı görsel gelişim özeti',
-          fileName: `SportsFly_Veli_ve_Sporcu_Karnesi_${safeName}.jpg`,
+          fileName: `${cleanAthleteName}.jpg`,
         },
       ];
     }
@@ -4005,7 +4021,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
           pageNumber: 1,
           title: 'Antrenör ve Kulüp Karnesi',
           subtitle: 'Teknik heyet ve antrenörler için detaylı performans raporu',
-          fileName: `SportsFly_Antrenor_ve_Kulup_Karnesi_${safeName}.jpg`,
+          fileName: `${cleanAthleteName}.jpg`,
         },
       ];
     }
@@ -4019,7 +4035,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
         pageNumber: pageNum++,
         title: '3D Beden Haritası & Postür Analizi',
         subtitle: '3D Anatomik Model, Ön & Arka Görünüm, Bölgesel Antropometri ve Postür',
-        fileName: `SportsFly_Lab_${safeName}_Sayfa_1_Beden_Haritasi.jpg`,
+        fileName: `${cleanAthleteName}_Sayfa_1.jpg`,
       });
     }
 
@@ -4028,7 +4044,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
       pageNumber: pageNum++,
       title: 'Beden Kompozisyonu & Antropometri',
       subtitle: 'Kilo, Boy, Yağ Oranı, Kas Kütlesi, ISAK L2 Çevre ve Kemik Çapları',
-      fileName: `SportsFly_Lab_${safeName}_Sayfa_${pageNum - 1}_Antropometri.jpg`,
+      fileName: `${cleanAthleteName}_Sayfa_${pageNum - 1}.jpg`,
     });
 
     pages.push({
@@ -4036,7 +4052,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
       pageNumber: pageNum++,
       title: 'Biyomotor Yetenek & Somatotip Radar',
       subtitle: 'Somatotip Koordinatları, Somatochart Radarı, Sürat, Çeviklik ve Kuvvet Testleri',
-      fileName: `SportsFly_Lab_${safeName}_Sayfa_${pageNum - 1}_Somatotip.jpg`,
+      fileName: `${cleanAthleteName}_Sayfa_${pageNum - 1}.jpg`,
     });
 
     pages.push({
@@ -4044,7 +4060,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
       pageNumber: pageNum++,
       title: 'Kardiyo, Enerji & Anaerobik Kapasite',
       subtitle: 'Maksimal Oksijen Tüketimi (VO2peak), PACER, Anaerobik Laktat Gücü ve Nabız Değerleri',
-      fileName: `SportsFly_Lab_${safeName}_Sayfa_${pageNum - 1}_Kardiyo.jpg`,
+      fileName: `${cleanAthleteName}_Sayfa_${pageNum - 1}.jpg`,
     });
 
     pages.push({
@@ -4052,7 +4068,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
       pageNumber: pageNum++,
       title: 'İpsatif Hedefler & Uzman Değerlendirmesi',
       subtitle: 'Bireysel Gelişim Hedefleri, Normatif Değerlendirme ve Uzman Görüşü',
-      fileName: `SportsFly_Lab_${safeName}_Sayfa_${pageNum - 1}_Uzman_Gorusu.jpg`,
+      fileName: `${cleanAthleteName}_Sayfa_${pageNum - 1}.jpg`,
     });
 
     return pages;
@@ -4155,11 +4171,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
         await new Promise((r) => setTimeout(r, 150));
       }
 
-      const safeName = (currentReport.athleteName || 'Sporcu').trim().replace(/\s+/g, '_');
-      const isAll = pagesToDownload.length === allPages.length;
-      const zipFileName = isAll
-        ? `SportsFly_Lab_Tum_Karne_JPEGs_${safeName}.zip`
-        : `SportsFly_Lab_Secili_Karne_JPEGs_${safeName}.zip`;
+      const zipFileName = buildSchoolKarneZipFileName(effectiveClubName);
 
       await downloadPagesAsJpegZip({
         pages: pagesToDownload.map((p) => ({
