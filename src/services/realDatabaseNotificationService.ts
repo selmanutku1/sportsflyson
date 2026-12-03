@@ -1,4 +1,10 @@
-import { db, auth } from '../firebase';
+import {
+  db,
+  auth,
+  isFirestoreQuotaExhausted,
+  isFirestoreQuotaExceededError,
+  markFirestoreQuotaExhausted,
+} from '../firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { isSuperAdminSession } from './firestoreService';
@@ -137,7 +143,7 @@ export function subscribeToRealDatabaseUserNotifications(onNewApprovedUser?: (no
       unsubscribe();
       unsubscribe = undefined;
     }
-    if (!fbUser || fbUser.isAnonymous || !isSuperAdminSession()) {
+    if (!fbUser || fbUser.isAnonymous || !isSuperAdminSession() || isFirestoreQuotaExhausted()) {
       return;
     }
 
@@ -223,6 +229,14 @@ export function subscribeToRealDatabaseUserNotifications(onNewApprovedUser?: (no
           });
         },
         (error) => {
+          if (isFirestoreQuotaExceededError(error)) {
+            markFirestoreQuotaExhausted();
+            if (unsubscribe) {
+              unsubscribe();
+              unsubscribe = undefined;
+            }
+            return;
+          }
           console.warn('Real database notification listener error (offline or permission):', error);
         }
       );

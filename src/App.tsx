@@ -26,7 +26,7 @@ import {
   UserProfileData,
   ADMIN_GOOGLE_EMAIL,
 } from './data/userProfile';
-import { auth, testFirestoreConnection } from './firebase';
+import { auth, testFirestoreConnection, isFirestoreQuotaExhausted } from './firebase';
 import { onAuthStateChanged, signOut, getRedirectResult } from 'firebase/auth';
 import { fetchAndMergeGoogleUsersFromFirestore, getGoogleUserAccessByEmail } from './data/googleUsersAccess';
 import { syncGoogleProfileData, ensureFirebaseAuthSession } from './services/userService';
@@ -280,6 +280,7 @@ export default function App() {
   const [isIntegrationActive, setIsIntegrationActive] = useState<boolean>(false);
   const [selectedIntegrationId, setSelectedIntegrationId] = useState<string | null>(null);
   const [firebaseUserUid, setFirebaseUserUid] = useState<string | null>(() => auth.currentUser?.uid || null);
+  const bootSyncedUidRef = useRef<string | null>(null);
 
   const handleLoginSuccess = async (
     userData:
@@ -339,12 +340,15 @@ export default function App() {
         }
       })();
 
-    // Non-blocking background seed if collections are empty (skip for restricted Google users and read-only integration sessions)
+    // Non-blocking background seed if collections are empty (skip for restricted Google users, read-only integration sessions, or already-synced uid)
     if (
       auth.currentUser &&
       !isIntegrationLogin &&
+      !isFirestoreQuotaExhausted() &&
+      bootSyncedUidRef.current !== auth.currentUser.uid &&
       !isGoogleRestrictedUser(freshProfile?.role || userObj.role, freshProfile?.email || userObj.email)
     ) {
+      bootSyncedUidRef.current = auth.currentUser.uid;
       seedInitialCoreCollectionsIfEmpty().catch((e) =>
         console.warn('[Firestore] Core seed warning:', e)
       );
@@ -378,6 +382,7 @@ export default function App() {
   const handleLogout = async () => {
     isExplicitLogoutRef.current = true;
     manualSessionActiveRef.current = false;
+    bootSyncedUidRef.current = null;
     try {
       sessionStorage.setItem('sportsfly_auth_active', 'false');
       sessionStorage.removeItem('sportsfly_google_login_pending');
@@ -438,7 +443,7 @@ export default function App() {
 
   // Subscribe to sporcular collection when authenticated and Firebase Auth is ready
   useEffect(() => {
-    if (!isAuthenticated || !firebaseUserUid) return;
+    if (!isAuthenticated || !firebaseUserUid || isFirestoreQuotaExhausted()) return;
     const unsub = sporcularService.subscribe((docs) => {
       const mapped = docs.map(mapFirestoreDocToSporcuItem);
       if (mapped.length > 0) {
@@ -709,11 +714,14 @@ export default function App() {
           } catch (e) {}
         }
         setIsAuthenticated(true);
-        fetchAndMergeGoogleUsersFromFirestore().catch(() => {});
-        fetchCompanyProfileFromFirestore().catch(() => {});
-        if (isSuperAdminAccount || hasFullAccessByAdmin) {
-          seedInitialCoreCollectionsIfEmpty().catch(() => {});
-          seedAllOperationalCollectionsIfEmpty().catch(() => {});
+        if (!isFirestoreQuotaExhausted() && bootSyncedUidRef.current !== currentUser.uid) {
+          bootSyncedUidRef.current = currentUser.uid;
+          fetchAndMergeGoogleUsersFromFirestore().catch(() => {});
+          fetchCompanyProfileFromFirestore().catch(() => {});
+          if (isSuperAdminAccount || hasFullAccessByAdmin) {
+            seedInitialCoreCollectionsIfEmpty().catch(() => {});
+            seedAllOperationalCollectionsIfEmpty().catch(() => {});
+          }
         }
       } else if (!manualSessionActiveRef.current) {
         const storedProf = getStoredUserProfile();

@@ -5,7 +5,13 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import { User, signInAnonymously, updateProfile } from 'firebase/auth';
-import { db, auth } from '../firebase';
+import {
+  db,
+  auth,
+  isFirestoreQuotaExhausted,
+  isFirestoreQuotaExceededError,
+  markFirestoreQuotaExhausted,
+} from '../firebase';
 import { ADMIN_GOOGLE_EMAIL, UserProfileData, getStoredUserProfile, saveStoredUserProfile } from '../data/userProfile';
 import { registerOrUpdateGoogleLoginUser } from '../data/googleUsersAccess';
 import { setActiveSessionPlan } from '../data/packagePermissions';
@@ -91,75 +97,87 @@ export async function persistUserToFirestore(
     new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
 
   // 1. Save or Update in /googleUsers/{uid} (Admin panel yetkilendirme listesi)
-  try {
-    const { updateDoc } = await import('firebase/firestore');
-    const googleUserDocRef = doc(db, 'googleUsers', cleanUid);
-    const existingGoogleSnap = await getDoc(googleUserDocRef);
+  if (!isFirestoreQuotaExhausted()) {
+    try {
+      const { updateDoc } = await import('firebase/firestore');
+      const googleUserDocRef = doc(db, 'googleUsers', cleanUid);
+      const existingGoogleSnap = await getDoc(googleUserDocRef);
 
-    if (!existingGoogleSnap.exists()) {
-      await setDoc(googleUserDocRef, {
-        id: cleanUid,
-        uid: cleanUid,
-        name: displayName.slice(0, 120),
-        email: email.slice(0, 160),
-        avatarUrl: safeAvatarUrl,
-        clubName: clubName.slice(0, 140),
-        phone: safePhone,
-        assignedPlan: isAdmin ? 'Pro Akademi & Çoklu Şube' : 'Paket Seçilmedi',
-        allowedPages: isAdmin
-          ? ['anasayfa', 'sporcular', 'gruplar', 'egitmenler', 'yoklama', 'sporcu-karnesi', 'on-muhasebe', 'paketler', 'yetkilendirmeler']
-          : ['paketler'],
-        isFullAccess: isAdmin,
-        firstLoginAt: lastLoginStr,
-        lastLoginAt: lastLoginStr,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await updateDoc(googleUserDocRef, {
-        name: displayName.slice(0, 120),
-        email: email.slice(0, 160),
-        avatarUrl: safeAvatarUrl,
-        clubName: clubName.slice(0, 140),
-        phone: safePhone,
-        lastLoginAt: lastLoginStr,
-        updatedAt: serverTimestamp(),
-      });
+      if (!existingGoogleSnap.exists()) {
+        await setDoc(googleUserDocRef, {
+          id: cleanUid,
+          uid: cleanUid,
+          name: displayName.slice(0, 120),
+          email: email.slice(0, 160),
+          avatarUrl: safeAvatarUrl,
+          clubName: clubName.slice(0, 140),
+          phone: safePhone,
+          assignedPlan: isAdmin ? 'Pro Akademi & Çoklu Şube' : 'Paket Seçilmedi',
+          allowedPages: isAdmin
+            ? ['anasayfa', 'sporcular', 'gruplar', 'egitmenler', 'yoklama', 'sporcu-karnesi', 'on-muhasebe', 'paketler', 'yetkilendirmeler']
+            : ['paketler'],
+          isFullAccess: isAdmin,
+          firstLoginAt: lastLoginStr,
+          lastLoginAt: lastLoginStr,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await updateDoc(googleUserDocRef, {
+          name: displayName.slice(0, 120),
+          email: email.slice(0, 160),
+          avatarUrl: safeAvatarUrl,
+          clubName: clubName.slice(0, 140),
+          phone: safePhone,
+          lastLoginAt: lastLoginStr,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (err) {
+      if (isFirestoreQuotaExceededError(err)) {
+        markFirestoreQuotaExhausted();
+      } else {
+        console.warn('[Firestore] googleUsers sync failed, continuing:', err);
+      }
     }
-  } catch (err) {
-    console.warn('[Firestore] googleUsers sync failed, continuing:', err);
   }
 
   // 2. Save public profile to /users/{uid}
   let userDocExists = false;
-  try {
-    const { updateDoc } = await import('firebase/firestore');
-    const userDocRef = doc(db, 'users', cleanUid);
-    const existingSnap = await getDoc(userDocRef);
-    const mappedRole = isAdmin ? 'kulup_yoneticisi' : 'sporcu';
+  if (!isFirestoreQuotaExhausted()) {
+    try {
+      const { updateDoc } = await import('firebase/firestore');
+      const userDocRef = doc(db, 'users', cleanUid);
+      const existingSnap = await getDoc(userDocRef);
+      const mappedRole = isAdmin ? 'kulup_yoneticisi' : 'sporcu';
 
-    if (!existingSnap.exists()) {
-      await setDoc(userDocRef, {
-        uid: cleanUid,
-        displayName: displayName.slice(0, 100),
-        clubName: clubName.slice(0, 140),
-        role: mappedRole,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await updateDoc(userDocRef, {
-        displayName: displayName.slice(0, 100),
-        clubName: clubName.slice(0, 140),
-        updatedAt: serverTimestamp(),
-      });
+      if (!existingSnap.exists()) {
+        await setDoc(userDocRef, {
+          uid: cleanUid,
+          displayName: displayName.slice(0, 100),
+          clubName: clubName.slice(0, 140),
+          role: mappedRole,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await updateDoc(userDocRef, {
+          displayName: displayName.slice(0, 100),
+          clubName: clubName.slice(0, 140),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      userDocExists = true;
+    } catch (err) {
+      if (isFirestoreQuotaExceededError(err)) {
+        markFirestoreQuotaExhausted();
+      } else {
+        console.warn('[Firestore] /users public profile sync failed:', err);
+      }
     }
-    userDocExists = true;
-  } catch (err) {
-    console.warn('[Firestore] /users public profile sync failed:', err);
   }
 
   // 3. Save private info to /users/{uid}/private/info (only if parent /users/{uid} exists)
-  if (userDocExists) {
+  if (userDocExists && !isFirestoreQuotaExhausted()) {
     try {
       const { updateDoc } = await import('firebase/firestore');
       const privateInfoRef = doc(db, 'users', cleanUid, 'private', 'info');
@@ -181,7 +199,11 @@ export async function persistUserToFirestore(
         });
       }
     } catch (err) {
-      console.warn('[Firestore] /users private info sync failed:', err);
+      if (isFirestoreQuotaExceededError(err)) {
+        markFirestoreQuotaExhausted();
+      } else {
+        console.warn('[Firestore] /users private info sync failed:', err);
+      }
     }
   }
 
@@ -271,6 +293,7 @@ export async function syncGoogleProfileData(
  * Loads user profile from Firestore if available
  */
 export async function loadUserFromFirestore(uid: string): Promise<Partial<UserProfileData> | null> {
+  if (isFirestoreQuotaExhausted()) return null;
   try {
     const cleanUid = uid.replace(/[^a-zA-Z0-9_\-]/g, '-').slice(0, 128);
     const userDocRef = doc(db, 'users', cleanUid);
@@ -284,7 +307,11 @@ export async function loadUserFromFirestore(uid: string): Promise<Partial<UserPr
       };
     }
   } catch (err) {
-    console.warn('[Firestore] loadUserFromFirestore error:', err);
+    if (isFirestoreQuotaExceededError(err)) {
+      markFirestoreQuotaExhausted();
+    } else {
+      console.warn('[Firestore] loadUserFromFirestore error:', err);
+    }
   }
   return null;
 }

@@ -9,6 +9,7 @@ import {
   onSnapshot,
   query,
   where,
+  limit,
   writeBatch,
   serverTimestamp,
   QueryConstraint,
@@ -23,6 +24,9 @@ import {
   auth,
   OperationType,
   handleFirestoreError,
+  isFirestoreQuotaExhausted,
+  isFirestoreQuotaExceededError,
+  markFirestoreQuotaExhausted,
 } from '../firebase';
 import {
   FirestoreSporcuDoc,
@@ -250,10 +254,18 @@ export async function addDocument<K extends FirestoreCollectionKey>(
     updatedAt: serverTimestamp(),
   });
 
+  if (isFirestoreQuotaExhausted()) {
+    return sanitized as unknown as FirestoreCollectionMap[K];
+  }
+
   try {
     await setDoc(doc(db, collectionName, docId), sanitized);
     return sanitized as unknown as FirestoreCollectionMap[K];
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markFirestoreQuotaExhausted();
+      return sanitized as unknown as FirestoreCollectionMap[K];
+    }
     handleFirestoreError(error, OperationType.CREATE, docPath);
   }
 }
@@ -265,6 +277,9 @@ export async function getDocumentById<K extends FirestoreCollectionKey>(
   collectionName: K,
   docId: string
 ): Promise<FirestoreCollectionMap[K] | null> {
+  if (isFirestoreQuotaExhausted()) {
+    return null;
+  }
   const validId = ensureValidDocumentId(docId);
   const docPath = `${collectionName}/${validId}`;
 
@@ -275,6 +290,10 @@ export async function getDocumentById<K extends FirestoreCollectionKey>(
     }
     return { id: snap.id, ...snap.data() } as FirestoreCollectionMap[K];
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markFirestoreQuotaExhausted();
+      return null;
+    }
     handleFirestoreError(error, OperationType.GET, docPath);
   }
 }
@@ -288,6 +307,9 @@ export async function getDocuments<K extends FirestoreCollectionKey>(
   extraConstraints: QueryConstraint[] = [],
   explicitOwnerId?: string
 ): Promise<FirestoreCollectionMap[K][]> {
+  if (isFirestoreQuotaExhausted()) {
+    return [];
+  }
   const ownerId = getAuthenticatedOwnerId(explicitOwnerId);
   const superAdmin = isSuperAdminSession() && !explicitOwnerId;
 
@@ -304,6 +326,10 @@ export async function getDocuments<K extends FirestoreCollectionKey>(
       (docSnap) => ({ id: docSnap.id, ...docSnap.data() } as FirestoreCollectionMap[K])
     );
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markFirestoreQuotaExhausted();
+      return [];
+    }
     handleFirestoreError(error, OperationType.LIST, collectionName);
   }
 }
@@ -316,6 +342,9 @@ export async function updateDocument<K extends FirestoreCollectionKey>(
   docId: string,
   partialData: UpdatePayload<K>
 ): Promise<void> {
+  if (isFirestoreQuotaExhausted()) {
+    return;
+  }
   const validId = ensureValidDocumentId(docId);
   const docPath = `${collectionName}/${validId}`;
 
@@ -334,6 +363,10 @@ export async function updateDocument<K extends FirestoreCollectionKey>(
   try {
     await updateDoc(doc(db, collectionName, validId), sanitizedUpdate as DocumentData);
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markFirestoreQuotaExhausted();
+      return;
+    }
     handleFirestoreError(error, OperationType.UPDATE, docPath);
   }
 }
@@ -345,12 +378,19 @@ export async function deleteDocument<K extends FirestoreCollectionKey>(
   collectionName: K,
   docId: string
 ): Promise<void> {
+  if (isFirestoreQuotaExhausted()) {
+    return;
+  }
   const validId = ensureValidDocumentId(docId);
   const docPath = `${collectionName}/${validId}`;
 
   try {
     await deleteDoc(doc(db, collectionName, validId));
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markFirestoreQuotaExhausted();
+      return;
+    }
     handleFirestoreError(error, OperationType.DELETE, docPath);
   }
 }
@@ -373,7 +413,7 @@ export function subscribeToCollection<K extends FirestoreCollectionKey>(
       snapshotUnsub();
       snapshotUnsub = null;
     }
-    if (disposed || !currentUser) {
+    if (disposed || !currentUser || isFirestoreQuotaExhausted()) {
       return;
     }
 
@@ -397,6 +437,14 @@ export function subscribeToCollection<K extends FirestoreCollectionKey>(
       (error) => {
         if (onErrorCallback) {
           onErrorCallback(error);
+        }
+        if (isFirestoreQuotaExceededError(error)) {
+          markFirestoreQuotaExhausted();
+          if (snapshotUnsub) {
+            snapshotUnsub();
+            snapshotUnsub = null;
+          }
+          return;
         }
         handleFirestoreError(error, OperationType.LIST, collectionName);
       }
@@ -469,7 +517,7 @@ export const gruplarService = {
 export const grupUyeleriService = {
   async getByGrupId(grupId: string): Promise<FirestoreGrupUyesiDoc[]> {
     const currentUser = auth.currentUser;
-    if (!currentUser) return [];
+    if (!currentUser || isFirestoreQuotaExhausted()) return [];
     const validGrupId = ensureValidDocumentId(grupId);
     const colPath = `gruplar/${validGrupId}/uyeler`;
     try {
@@ -479,6 +527,10 @@ export const grupUyeleriService = {
       const snap = await getDocs(q);
       return snap.docs.map((d) => ({ id: d.id, ...d.data() } as FirestoreGrupUyesiDoc));
     } catch (error) {
+      if (isFirestoreQuotaExceededError(error)) {
+        markFirestoreQuotaExhausted();
+        return [];
+      }
       handleFirestoreError(error, OperationType.LIST, colPath);
     }
   },
@@ -489,11 +541,13 @@ export const grupUyeleriService = {
     instructorId = 'e-2',
     explicitOwnerId?: string
   ): Promise<void> {
+    if (isFirestoreQuotaExhausted()) return;
     const ownerId = getAuthenticatedOwnerId(explicitOwnerId);
     const validGrupId = ensureValidDocumentId(grupId);
     const colPath = `gruplar/${validGrupId}/uyeler`;
     try {
       const existing = await this.getByGrupId(validGrupId);
+      if (isFirestoreQuotaExhausted()) return;
       const existingMap = new Map<string, FirestoreGrupUyesiDoc>(
         existing.map((m): [string, FirestoreGrupUyesiDoc] => [m.id, m])
       );
@@ -536,6 +590,10 @@ export const grupUyeleriService = {
 
       await batch.commit();
     } catch (error) {
+      if (isFirestoreQuotaExceededError(error)) {
+        markFirestoreQuotaExhausted();
+        return;
+      }
       handleFirestoreError(error, OperationType.WRITE, colPath);
     }
   },
@@ -557,12 +615,17 @@ export interface FirestoreSporOkuluBasvurusuDoc {
   updatedAt: Timestamp | FieldValue;
 }
 
+const basvuruListPermissionCache = new Map<string, boolean>();
+
 async function canListSporOkuluBasvurulari(fbUser: User | null): Promise<boolean> {
-  if (!fbUser || fbUser.isAnonymous) {
+  if (!fbUser || fbUser.isAnonymous || isFirestoreQuotaExhausted()) {
     return false;
   }
   if (fbUser.email?.toLowerCase() === ADMIN_GOOGLE_EMAIL && fbUser.emailVerified) {
     return true;
+  }
+  if (basvuruListPermissionCache.has(fbUser.uid)) {
+    return Boolean(basvuruListPermissionCache.get(fbUser.uid));
   }
   try {
     const cleanUid = ensureValidDocumentId(fbUser.uid);
@@ -570,16 +633,18 @@ async function canListSporOkuluBasvurulari(fbUser: User | null): Promise<boolean
       getDoc(doc(db, 'admins', cleanUid)).catch(() => null),
       getDoc(doc(db, 'users', cleanUid)).catch(() => null),
     ]);
-    if (adminSnap?.exists()) {
-      return true;
+    const allowed = Boolean(
+      adminSnap?.exists() ||
+        (userSnap?.exists() && userSnap.data()?.role === 'kulup_yoneticisi')
+    );
+    basvuruListPermissionCache.set(fbUser.uid, allowed);
+    return allowed;
+  } catch (err) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markFirestoreQuotaExhausted();
     }
-    if (userSnap?.exists() && userSnap.data()?.role === 'kulup_yoneticisi') {
-      return true;
-    }
-  } catch {
     return false;
   }
-  return false;
 }
 
 export const basvurularService = {
@@ -592,15 +657,25 @@ export const basvurularService = {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    if (isFirestoreQuotaExhausted()) {
+      return payload;
+    }
     try {
       await setDoc(doc(db, 'spor-okulu-basvurulari', docId), payload);
       return payload;
     } catch (error) {
+      if (isFirestoreQuotaExceededError(error)) {
+        markFirestoreQuotaExhausted();
+        return payload;
+      }
       handleFirestoreError(error, OperationType.CREATE, `spor-okulu-basvurulari/${docId}`);
     }
   },
 
   async update(id: string, data: Partial<FirestoreSporOkuluBasvurusuDoc>) {
+    if (isFirestoreQuotaExhausted()) {
+      return;
+    }
     const docPath = `spor-okulu-basvurulari/${id}`;
     try {
       await updateDoc(doc(db, 'spor-okulu-basvurulari', id), {
@@ -608,6 +683,10 @@ export const basvurularService = {
         updatedAt: serverTimestamp(),
       });
     } catch (error) {
+      if (isFirestoreQuotaExceededError(error)) {
+        markFirestoreQuotaExhausted();
+        return;
+      }
       handleFirestoreError(error, OperationType.UPDATE, docPath);
     }
   },
@@ -628,13 +707,13 @@ export const basvurularService = {
         snapshotUnsub = null;
       }
 
-      if (!fbUser || fbUser.isAnonymous) {
+      if (!fbUser || fbUser.isAnonymous || isFirestoreQuotaExhausted()) {
         onData([]);
         return;
       }
 
       void canListSporOkuluBasvurulari(fbUser).then((allowed) => {
-        if (disposed || currentSeq !== checkSeq) return;
+        if (disposed || currentSeq !== checkSeq || isFirestoreQuotaExhausted()) return;
         if (!allowed) {
           onData([]);
           return;
@@ -650,6 +729,14 @@ export const basvurularService = {
           },
           (error) => {
             if (onErrorCallback) onErrorCallback(error);
+            if (isFirestoreQuotaExceededError(error)) {
+              markFirestoreQuotaExhausted();
+              if (snapshotUnsub) {
+                snapshotUnsub();
+                snapshotUnsub = null;
+              }
+              return;
+            }
             if (auth.currentUser && !auth.currentUser.isAnonymous) {
               handleFirestoreError(error, OperationType.LIST, 'spor-okulu-basvurulari');
             }
@@ -684,13 +771,13 @@ export const basvurularService = {
         snapshotUnsub = null;
       }
 
-      if (!fbUser || fbUser.isAnonymous) {
+      if (!fbUser || fbUser.isAnonymous || isFirestoreQuotaExhausted()) {
         onData(0, []);
         return;
       }
 
       void canListSporOkuluBasvurulari(fbUser).then((allowed) => {
-        if (disposed || currentSeq !== checkSeq) return;
+        if (disposed || currentSeq !== checkSeq || isFirestoreQuotaExhausted()) return;
         if (!allowed) {
           onData(0, []);
           return;
@@ -708,6 +795,14 @@ export const basvurularService = {
             onData(items.length, items);
           },
           (error) => {
+            if (isFirestoreQuotaExceededError(error)) {
+              markFirestoreQuotaExhausted();
+              if (snapshotUnsub) {
+                snapshotUnsub();
+                snapshotUnsub = null;
+              }
+              return;
+            }
             if (auth.currentUser && !auth.currentUser.isAnonymous) {
               handleFirestoreError(error, OperationType.LIST, 'spor-okulu-basvurulari');
             }
@@ -758,6 +853,8 @@ export interface PopulateDatabaseResult {
  * atomik (`writeBatch`) olarak yazar ve şema bütünlüğünü kontrol eder.
  */
 let populateInFlight: Promise<PopulateDatabaseResult> | null = null;
+const coreSeededSessionUids = new Set<string>();
+const CORE_SEED_STORAGE_PREFIX = 'sportsfly_core_seeded_v2_';
 
 export async function populateDatabase(options?: {
   forceOverwrite?: boolean;
@@ -768,16 +865,87 @@ export async function populateDatabase(options?: {
   const run = (async (): Promise<PopulateDatabaseResult> => {
     const ownerId = getAuthenticatedOwnerId();
     const forceOverwrite = Boolean(options?.forceOverwrite);
+
+    if (isFirestoreQuotaExhausted()) {
+      return {
+        populated: false,
+        verified: false,
+        ownerId,
+        counts: { sporcular: 0, egitmenler: 0, gruplar: 0, grupUyeleri: 0 },
+      };
+    }
+
     const superAdmin = isSuperAdminSession();
     const seedPrefix = superAdmin ? '' : `u_${ensureValidDocumentId(ownerId).slice(0, 12)}_`;
     const scopedId = (rawId: string) =>
       ensureValidDocumentId(seedPrefix ? `${seedPrefix}${rawId}` : rawId);
+
+    // Lightweight limit(1) probe before reading entire collections when forceOverwrite is false
+    if (!forceOverwrite) {
+      const [probeGruplar, probeEgitmenler, probeSporcular] = await Promise.all([
+        gruplarService.getAll([limit(1)]),
+        egitmenlerService.getAll([limit(1)]),
+        sporcularService.getAll([limit(1)]),
+      ]);
+      if (isFirestoreQuotaExhausted()) {
+        return {
+          populated: false,
+          verified: false,
+          ownerId,
+          counts: { sporcular: 0, egitmenler: 0, gruplar: 0, grupUyeleri: 0 },
+        };
+      }
+      const needAny =
+        (INITIAL_GRUPLAR.length > 0 && probeGruplar.length === 0) ||
+        (INITIAL_EGITMENLER.length > 0 && probeEgitmenler.length === 0) ||
+        (INITIAL_SPORCULAR.length > 0 && probeSporcular.length === 0);
+
+      if (!needAny) {
+        const sampleSporcu = probeSporcular[0];
+        const sampleEgitmen = probeEgitmenler[0];
+        const sampleGrup = probeGruplar[0];
+        coreSeededSessionUids.add(ownerId);
+        try {
+          localStorage.setItem(`${CORE_SEED_STORAGE_PREFIX}${ownerId}`, '1');
+        } catch {}
+
+        return {
+          populated: false,
+          verified: Boolean(
+            Array.isArray(sampleEgitmen?.assignedGroupIds) &&
+              sampleGrup?.instructorId &&
+              (!sampleSporcu || (sampleSporcu.groupId && sampleSporcu.trainerId))
+          ),
+          ownerId,
+          counts: {
+            sporcular: probeSporcular.length,
+            egitmenler: probeEgitmenler.length,
+            gruplar: probeGruplar.length,
+            grupUyeleri: 0,
+          },
+          sampleVerification: {
+            sporcuGroupId: sampleSporcu?.groupId,
+            sporcuTrainerId: sampleSporcu?.trainerId,
+            egitmenAssignedGroupIds: sampleEgitmen?.assignedGroupIds,
+            grupInstructorId: sampleGrup?.instructorId,
+          },
+        };
+      }
+    }
 
     const [existingGruplar, existingEgitmenler, existingSporcular] = await Promise.all([
       gruplarService.getAll(),
       egitmenlerService.getAll(),
       sporcularService.getAll(),
     ]);
+    if (isFirestoreQuotaExhausted()) {
+      return {
+        populated: false,
+        verified: false,
+        ownerId,
+        counts: { sporcular: 0, egitmenler: 0, gruplar: 0, grupUyeleri: 0 },
+      };
+    }
 
     const needGruplar = INITIAL_GRUPLAR.length > 0 && existingGruplar.length === 0;
     const needEgitmenler = INITIAL_EGITMENLER.length > 0 && existingEgitmenler.length === 0;
@@ -788,6 +956,11 @@ export async function populateDatabase(options?: {
       const sampleSporcu = existingSporcular[0];
       const sampleEgitmen = existingEgitmenler[0];
       const sampleGrup = existingGruplar[0];
+
+      coreSeededSessionUids.add(ownerId);
+      try {
+        localStorage.setItem(`${CORE_SEED_STORAGE_PREFIX}${ownerId}`, '1');
+      } catch {}
 
       return {
         populated: false,
@@ -968,9 +1141,23 @@ export async function populateDatabase(options?: {
       try {
         await batch.commit();
       } catch (error) {
+        if (isFirestoreQuotaExceededError(error)) {
+          markFirestoreQuotaExhausted();
+          return {
+            populated: false,
+            verified: false,
+            ownerId,
+            counts: { sporcular: 0, egitmenler: 0, gruplar: 0, grupUyeleri: 0 },
+          };
+        }
         handleFirestoreError(error, OperationType.WRITE, 'populateDatabase/batchCommit');
       }
     }
+
+    coreSeededSessionUids.add(ownerId);
+    try {
+      localStorage.setItem(`${CORE_SEED_STORAGE_PREFIX}${ownerId}`, '1');
+    } catch {}
 
     // 4. Yazılan şemayı ve çapraz referansları oku & doğrula
     const [verifiedSporcu, verifiedEgitmen, verifiedGrup] = await Promise.all([
@@ -1019,12 +1206,28 @@ export async function seedInitialCoreCollectionsIfEmpty(): Promise<{
   seeded: boolean;
   counts: { sporcular: number; egitmenler: number; gruplar: number; grupUyeleri: number };
 }> {
-  if (!auth.currentUser) {
+  if (!auth.currentUser || isFirestoreQuotaExhausted()) {
     return {
       seeded: false,
       counts: { sporcular: 0, egitmenler: 0, gruplar: 0, grupUyeleri: 0 },
     };
   }
+  const uid = auth.currentUser.uid;
+  if (coreSeededSessionUids.has(uid)) {
+    return {
+      seeded: false,
+      counts: { sporcular: 0, egitmenler: 0, gruplar: 0, grupUyeleri: 0 },
+    };
+  }
+  try {
+    if (typeof window !== 'undefined' && localStorage.getItem(`${CORE_SEED_STORAGE_PREFIX}${uid}`) === '1') {
+      coreSeededSessionUids.add(uid);
+      return {
+        seeded: false,
+        counts: { sporcular: 0, egitmenler: 0, gruplar: 0, grupUyeleri: 0 },
+      };
+    }
+  } catch {}
   const result = await populateDatabase({ forceOverwrite: false });
   return {
     seeded: result.populated,

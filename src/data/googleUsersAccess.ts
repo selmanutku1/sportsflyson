@@ -1,7 +1,13 @@
 import { NavPage, PackagePlanType } from '../types';
 import { ADMIN_GOOGLE_EMAIL } from './userProfile';
 import { doc, setDoc, getDocs, collection, deleteDoc, serverTimestamp } from 'firebase/firestore';
-import { db, auth } from '../firebase';
+import {
+  db,
+  auth,
+  isFirestoreQuotaExhausted,
+  isFirestoreQuotaExceededError,
+  markFirestoreQuotaExhausted,
+} from '../firebase';
 
 export interface ConfigurableAreaItem {
   page: NavPage;
@@ -178,6 +184,7 @@ export function saveStoredGoogleUsers(list: GoogleUserAccessRecord[]): void {
  * Syncs a Google user record to Firestore (/googleUsers/{id}) if authenticated
  */
 export async function syncGoogleUserToFirestore(record: GoogleUserAccessRecord): Promise<void> {
+  if (isFirestoreQuotaExhausted()) return;
   try {
     if (!auth.currentUser) return;
     const docId = record.id.replace(/[^a-zA-Z0-9_\-]/g, '-').slice(0, 128);
@@ -199,7 +206,10 @@ export async function syncGoogleUserToFirestore(record: GoogleUserAccessRecord):
       },
       { merge: true }
     );
-  } catch {
+  } catch (err) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markFirestoreQuotaExhausted();
+    }
     // Fallback silently to localStorage if Firestore rules or offline prevent write
   }
 }
@@ -207,10 +217,17 @@ export async function syncGoogleUserToFirestore(record: GoogleUserAccessRecord):
 /**
  * Loads Google users from Firestore and merges with localStorage
  */
-export async function fetchAndMergeGoogleUsersFromFirestore(): Promise<GoogleUserAccessRecord[]> {
+let lastGoogleUsersFetchMs = 0;
+
+export async function fetchAndMergeGoogleUsersFromFirestore(force = false): Promise<GoogleUserAccessRecord[]> {
   const localList = getStoredGoogleUsers();
+  if (isFirestoreQuotaExhausted()) return localList;
+  if (!force && Date.now() - lastGoogleUsersFetchMs < 2 * 60 * 1000) {
+    return localList;
+  }
   try {
     if (!auth.currentUser) return localList;
+    lastGoogleUsersFetchMs = Date.now();
     const snap = await getDocs(collection(db, 'googleUsers'));
     if (snap.empty) return localList;
 
@@ -277,7 +294,10 @@ export async function fetchAndMergeGoogleUsersFromFirestore(): Promise<GoogleUse
     const merged = Array.from(map.values());
     saveStoredGoogleUsers(merged);
     return merged;
-  } catch {
+  } catch (err) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markFirestoreQuotaExhausted();
+    }
     return localList;
   }
 }

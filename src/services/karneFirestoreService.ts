@@ -12,7 +12,15 @@ import {
   serverTimestamp,
   Unsubscribe
 } from 'firebase/firestore';
-import { db, auth, OperationType, handleFirestoreError } from '../firebase';
+import {
+  db,
+  auth,
+  OperationType,
+  handleFirestoreError,
+  isFirestoreQuotaExhausted,
+  isFirestoreQuotaExceededError,
+  markFirestoreQuotaExhausted,
+} from '../firebase';
 import { SporcuKarne } from '../data/mockKarneData';
 import {
   SportsFlyLabReport,
@@ -171,6 +179,7 @@ export function mapLabReportToSporcuKarne(rep: SportsFlyLabReport): SporcuKarne 
  * Fetches all SportsFlyLabReports from Firestore collection 'labReports'
  */
 export async function fetchFirestoreLabReports(): Promise<SportsFlyLabReport[]> {
+  if (isFirestoreQuotaExhausted()) return [];
   const path = 'labReports';
   try {
     const snap = await getDocs(collection(db, path));
@@ -184,6 +193,10 @@ export async function fetchFirestoreLabReports(): Promise<SportsFlyLabReport[]> 
     });
     return results;
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markFirestoreQuotaExhausted();
+      return [];
+    }
     console.warn('[KarneFirestoreService] fetchFirestoreLabReports fallback/error:', error);
     return [];
   }
@@ -196,8 +209,10 @@ export function subscribeFirestoreLabReports(
   onData: (reports: SportsFlyLabReport[]) => void,
   onError?: (err: unknown) => void
 ): Unsubscribe {
+  if (isFirestoreQuotaExhausted()) return () => {};
   const path = 'labReports';
-  return onSnapshot(
+  let unsub: Unsubscribe = () => {};
+  unsub = onSnapshot(
     collection(db, path),
     (snap) => {
       const results: SportsFlyLabReport[] = [];
@@ -212,20 +227,31 @@ export function subscribeFirestoreLabReports(
     },
     (error) => {
       if (onError) onError(error);
+      if (isFirestoreQuotaExceededError(error)) {
+        markFirestoreQuotaExhausted();
+        unsub();
+        return;
+      }
       console.warn('[KarneFirestoreService] subscribeFirestoreLabReports warning:', error);
     }
   );
+  return unsub;
 }
 
 /**
  * Fetches all SporcuKarne documents from Firestore collection 'karneler'
  */
 export async function fetchFirestoreKarneler(): Promise<SporcuKarne[]> {
+  if (isFirestoreQuotaExhausted()) return [];
   const path = 'karneler';
   try {
     const snap = await getDocs(collection(db, path));
     return snap.docs.map((d) => ({ id: d.id, ...d.data() } as SporcuKarne));
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markFirestoreQuotaExhausted();
+      return [];
+    }
     console.warn('[KarneFirestoreService] fetchFirestoreKarneler fallback/error:', error);
     return [];
   }
@@ -238,8 +264,10 @@ export function subscribeFirestoreKarneler(
   onData: (karneler: SporcuKarne[]) => void,
   onError?: (err: unknown) => void
 ): Unsubscribe {
+  if (isFirestoreQuotaExhausted()) return () => {};
   const path = 'karneler';
-  return onSnapshot(
+  let unsub: Unsubscribe = () => {};
+  unsub = onSnapshot(
     collection(db, path),
     (snap) => {
       const items = snap.docs.map((d) => ({ id: d.id, ...d.data() } as SporcuKarne));
@@ -247,9 +275,15 @@ export function subscribeFirestoreKarneler(
     },
     (error) => {
       if (onError) onError(error);
+      if (isFirestoreQuotaExceededError(error)) {
+        markFirestoreQuotaExhausted();
+        unsub();
+        return;
+      }
       console.warn('[KarneFirestoreService] subscribeFirestoreKarneler warning:', error);
     }
   );
+  return unsub;
 }
 
 /**
@@ -259,8 +293,10 @@ export function subscribeFirestoreSporcular(
   onData: (sporcular: FirestoreSporcuDoc[]) => void,
   onError?: (err: unknown) => void
 ): Unsubscribe {
+  if (isFirestoreQuotaExhausted()) return () => {};
   const path = 'sporcular';
-  return onSnapshot(
+  let unsub: Unsubscribe = () => {};
+  unsub = onSnapshot(
     collection(db, path),
     (snap) => {
       const items = snap.docs.map((d) => ({ id: d.id, ...d.data() } as FirestoreSporcuDoc));
@@ -268,15 +304,22 @@ export function subscribeFirestoreSporcular(
     },
     (error) => {
       if (onError) onError(error);
+      if (isFirestoreQuotaExceededError(error)) {
+        markFirestoreQuotaExhausted();
+        unsub();
+        return;
+      }
       console.warn('[KarneFirestoreService] subscribeFirestoreSporcular warning:', error);
     }
   );
+  return unsub;
 }
 
 /**
  * Saves or updates a report card (SporcuKarne) in Firestore collection 'karneler'
  */
 export async function saveKarneToFirestore(karne: SporcuKarne): Promise<void> {
+  if (isFirestoreQuotaExhausted()) return;
   const docId = karne.id;
   const path = `karneler/${docId}`;
   try {
@@ -285,6 +328,10 @@ export async function saveKarneToFirestore(karne: SporcuKarne): Promise<void> {
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markFirestoreQuotaExhausted();
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
@@ -293,6 +340,7 @@ export async function saveKarneToFirestore(karne: SporcuKarne): Promise<void> {
  * Saves or updates a lab report (SportsFlyLabReport) in Firestore collection 'labReports'
  */
 export async function saveLabReportToFirestore(report: SportsFlyLabReport): Promise<void> {
+  if (isFirestoreQuotaExhausted()) return;
   const docId = report.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
   const path = `labReports/${docId}`;
   try {
@@ -315,6 +363,10 @@ export async function saveLabReportToFirestore(report: SportsFlyLabReport): Prom
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markFirestoreQuotaExhausted();
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
@@ -325,10 +377,11 @@ export async function saveLabReportToFirestore(report: SportsFlyLabReport): Prom
 export async function saveLabReportsBatchToFirestore(
   reports: SportsFlyLabReport[]
 ): Promise<void> {
-  if (!reports || reports.length === 0) return;
+  if (!reports || reports.length === 0 || isFirestoreQuotaExhausted()) return;
   const CHUNK_SIZE = 350;
   try {
     for (let i = 0; i < reports.length; i += CHUNK_SIZE) {
+      if (isFirestoreQuotaExhausted()) return;
       const chunk = reports.slice(i, i + CHUNK_SIZE);
       const batch = writeBatch(db);
       chunk.forEach((report) => {
@@ -355,6 +408,10 @@ export async function saveLabReportsBatchToFirestore(
       await batch.commit();
     }
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markFirestoreQuotaExhausted();
+      return;
+    }
     console.warn('[KarneFirestoreService] saveLabReportsBatchToFirestore warning:', error);
   }
 }
@@ -372,11 +429,16 @@ export interface UploadedFileDoc {
  * Fetches all UploadedFiles from Firestore collection 'uploadedFiles'
  */
 export async function fetchUploadedFiles(): Promise<UploadedFileDoc[]> {
+  if (isFirestoreQuotaExhausted()) return [];
   const path = 'uploadedFiles';
   try {
     const snap = await getDocs(collection(db, path));
     return snap.docs.map((d) => ({ id: d.id, ...d.data() } as UploadedFileDoc));
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markFirestoreQuotaExhausted();
+      return [];
+    }
     console.warn('[KarneFirestoreService] fetchUploadedFiles fallback/error:', error);
     return [];
   }
@@ -389,8 +451,10 @@ export function subscribeUploadedFiles(
   onData: (files: UploadedFileDoc[]) => void,
   onError?: (err: unknown) => void
 ): Unsubscribe {
+  if (isFirestoreQuotaExhausted()) return () => {};
   const path = 'uploadedFiles';
-  return onSnapshot(
+  let unsub: Unsubscribe = () => {};
+  unsub = onSnapshot(
     collection(db, path),
     (snap) => {
       const items = snap.docs
@@ -400,20 +464,31 @@ export function subscribeUploadedFiles(
     },
     (error) => {
       if (onError) onError(error);
+      if (isFirestoreQuotaExceededError(error)) {
+        markFirestoreQuotaExhausted();
+        unsub();
+        return;
+      }
       console.warn('[KarneFirestoreService] subscribeUploadedFiles warning:', error);
     }
   );
+  return unsub;
 }
 
 /**
  * Updates an UploadedFile status in Firestore collection 'uploadedFiles'
  */
 export async function updateUploadedFileStatus(fileId: string, status: 'Bekliyor' | 'İşlendi' | 'Onaylandı'): Promise<void> {
+  if (isFirestoreQuotaExhausted()) return;
   const docId = fileId;
   const path = `uploadedFiles/${docId}`;
   try {
     await setDoc(doc(db, 'uploadedFiles', docId), { status }, { merge: true });
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markFirestoreQuotaExhausted();
+      return;
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
@@ -422,6 +497,7 @@ export async function updateUploadedFileStatus(fileId: string, status: 'Bekliyor
  * Saves a new UploadedFile to Firestore collection 'uploadedFiles'
  */
 export async function saveUploadedFileToFirestore(fileDoc: UploadedFileDoc): Promise<void> {
+  if (isFirestoreQuotaExhausted()) return;
   const docId = fileDoc.id;
   const path = `uploadedFiles/${docId}`;
   try {
@@ -431,6 +507,10 @@ export async function saveUploadedFileToFirestore(fileDoc: UploadedFileDoc): Pro
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markFirestoreQuotaExhausted();
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
@@ -439,11 +519,16 @@ export async function saveUploadedFileToFirestore(fileDoc: UploadedFileDoc): Pro
  * Deletes an UploadedFile from Firestore collection 'uploadedFiles'
  */
 export async function deleteUploadedFileFromFirestore(fileId: string): Promise<void> {
+  if (isFirestoreQuotaExhausted()) return;
   const docId = fileId;
   const path = `uploadedFiles/${docId}`;
   try {
     await setDoc(doc(db, 'uploadedFiles', docId), { deleted: true }, { merge: true });
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markFirestoreQuotaExhausted();
+      return;
+    }
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
@@ -492,6 +577,7 @@ function sanitizeArchiveEntryForFirestore(entry: SportsFlyLabArchivedReport): Re
  * Fetches all archived SportsFly Lab report cards from Firestore collection 'labArchives'
  */
 export async function fetchFirestoreLabArchives(): Promise<SportsFlyLabArchivedReport[]> {
+  if (isFirestoreQuotaExhausted()) return [];
   const path = 'labArchives';
   try {
     const snap = await getDocs(collection(db, path));
@@ -516,17 +602,26 @@ export async function fetchFirestoreLabArchives(): Promise<SportsFlyLabArchivedR
     });
     return list.sort((a, b) => (b.savedTimestamp || 0) - (a.savedTimestamp || 0));
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markFirestoreQuotaExhausted();
+      return [];
+    }
     console.warn('[KarneFirestoreService] fetchFirestoreLabArchives fallback:', error);
     return [];
   }
 }
 
 export async function saveLabArchiveToFirestore(entry: SportsFlyLabArchivedReport): Promise<void> {
+  if (isFirestoreQuotaExhausted()) return;
   const payload = sanitizeArchiveEntryForFirestore(entry);
   const path = `labArchives/${payload.archiveId}`;
   try {
     await setDoc(doc(db, 'labArchives', payload.archiveId), payload);
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markFirestoreQuotaExhausted();
+      return;
+    }
     console.warn('[KarneFirestoreService] saveLabArchiveToFirestore warning:', path, error);
   }
 }
@@ -534,10 +629,11 @@ export async function saveLabArchiveToFirestore(entry: SportsFlyLabArchivedRepor
 export async function saveLabArchivesBatchToFirestore(
   entries: SportsFlyLabArchivedReport[]
 ): Promise<void> {
-  if (!entries || entries.length === 0) return;
+  if (!entries || entries.length === 0 || isFirestoreQuotaExhausted()) return;
   const CHUNK_SIZE = 350;
   try {
     for (let i = 0; i < entries.length; i += CHUNK_SIZE) {
+      if (isFirestoreQuotaExhausted()) return;
       const chunk = entries.slice(i, i + CHUNK_SIZE);
       const batch = writeBatch(db);
       chunk.forEach((entry) => {
@@ -547,6 +643,10 @@ export async function saveLabArchivesBatchToFirestore(
       await batch.commit();
     }
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markFirestoreQuotaExhausted();
+      return;
+    }
     console.warn('[KarneFirestoreService] saveLabArchivesBatchToFirestore warning:', error);
   }
 }
@@ -558,19 +658,25 @@ export async function updateLabArchiveMetaInFirestore(
 }
 
 export async function deleteLabArchiveFromFirestore(archiveId: string): Promise<void> {
+  if (isFirestoreQuotaExhausted()) return;
   const safeId = archiveId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
   try {
     await deleteDoc(doc(db, 'labArchives', safeId));
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markFirestoreQuotaExhausted();
+      return;
+    }
     console.warn('[KarneFirestoreService] deleteLabArchiveFromFirestore warning:', error);
   }
 }
 
 export async function deleteLabArchivesBatchFromFirestore(archiveIds: string[]): Promise<void> {
-  if (!archiveIds || archiveIds.length === 0) return;
+  if (!archiveIds || archiveIds.length === 0 || isFirestoreQuotaExhausted()) return;
   const CHUNK_SIZE = 350;
   try {
     for (let i = 0; i < archiveIds.length; i += CHUNK_SIZE) {
+      if (isFirestoreQuotaExhausted()) return;
       const chunk = archiveIds.slice(i, i + CHUNK_SIZE);
       const batch = writeBatch(db);
       chunk.forEach((id) => {
@@ -580,6 +686,10 @@ export async function deleteLabArchivesBatchFromFirestore(archiveIds: string[]):
       await batch.commit();
     }
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markFirestoreQuotaExhausted();
+      return;
+    }
     console.warn('[KarneFirestoreService] deleteLabArchivesBatchFromFirestore warning:', error);
   }
 }
@@ -591,6 +701,7 @@ const LAB_SCHOOL_BRANDING_DOC_ID = 'lab_school_branding';
  * from Firestore 'company_profile/lab_school_branding'.
  */
 export async function fetchFirestoreLabSchoolBranding(): Promise<SportsFlyLabSchoolBranding | null> {
+  if (isFirestoreQuotaExhausted()) return null;
   try {
     const snap = await getDoc(doc(db, 'company_profile', LAB_SCHOOL_BRANDING_DOC_ID));
     if (!snap.exists()) return null;
@@ -614,6 +725,10 @@ export async function fetchFirestoreLabSchoolBranding(): Promise<SportsFlyLabSch
       updatedAt,
     };
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markFirestoreQuotaExhausted();
+      return null;
+    }
     console.warn('[KarneFirestoreService] fetchFirestoreLabSchoolBranding warning:', error);
     return null;
   }
@@ -626,6 +741,7 @@ export async function fetchFirestoreLabSchoolBranding(): Promise<SportsFlyLabSch
 export async function saveLabSchoolBrandingToFirestore(
   branding: SportsFlyLabSchoolBranding
 ): Promise<void> {
+  if (isFirestoreQuotaExhausted()) return;
   try {
     const cleanSchoolName = (branding.schoolName || 'SPOR OKULU AKADEMİSİ').trim().slice(0, 160);
     const cleanBranchName = (branding.branchName || '').trim().slice(0, 140);
@@ -653,6 +769,10 @@ export async function saveLabSchoolBrandingToFirestore(
       { merge: true }
     );
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markFirestoreQuotaExhausted();
+      return;
+    }
     console.warn('[KarneFirestoreService] saveLabSchoolBrandingToFirestore warning:', error);
   }
 }

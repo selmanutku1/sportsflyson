@@ -9,6 +9,7 @@ import {
   onSnapshot,
   query,
   where,
+  limit,
   writeBatch,
   serverTimestamp,
   QueryConstraint,
@@ -21,6 +22,9 @@ import {
   auth,
   OperationType,
   handleFirestoreError,
+  isFirestoreQuotaExhausted,
+  isFirestoreQuotaExceededError,
+  markFirestoreQuotaExhausted,
 } from '../firebase';
 import {
   ensureValidDocumentId,
@@ -790,17 +794,22 @@ function createCollectionService<TUI extends { id: string }>(options: {
 
   return {
     async getAll(extraConstraints: QueryConstraint[] = []): Promise<TUI[]> {
-      if (!auth.currentUser) return [];
+      if (!auth.currentUser || isFirestoreQuotaExhausted()) return [];
       try {
         const q = createTenantQuery(collectionName, extraConstraints);
         const snap = await getDocs(q);
         return snap.docs.map((d) => toUI(d.data(), d.id));
       } catch (error) {
+        if (isFirestoreQuotaExceededError(error)) {
+          markFirestoreQuotaExhausted();
+          return [];
+        }
         handleFirestoreError(error, OperationType.LIST, collectionName);
       }
     },
 
     async getById(id: string): Promise<TUI | null> {
+      if (isFirestoreQuotaExhausted()) return null;
       const validId = ensureValidDocumentId(id);
       const path = `${collectionName}/${validId}`;
       try {
@@ -808,6 +817,10 @@ function createCollectionService<TUI extends { id: string }>(options: {
         if (!snap.exists()) return null;
         return toUI(snap.data(), snap.id);
       } catch (error) {
+        if (isFirestoreQuotaExceededError(error)) {
+          markFirestoreQuotaExhausted();
+          return null;
+        }
         handleFirestoreError(error, OperationType.GET, path);
       }
     },
@@ -815,6 +828,9 @@ function createCollectionService<TUI extends { id: string }>(options: {
     async upsert(item: TUI): Promise<TUI> {
       const ownerId = getAuthenticatedOwnerId();
       const docId = ensureValidDocumentId(item.id || doc(collection(db, collectionName)).id);
+      if (isFirestoreQuotaExhausted()) {
+        return { ...item, id: docId };
+      }
       const path = `${collectionName}/${docId}`;
       const ref = doc(db, collectionName, docId);
 
@@ -841,11 +857,16 @@ function createCollectionService<TUI extends { id: string }>(options: {
         }
         return { ...item, id: docId };
       } catch (error) {
+        if (isFirestoreQuotaExceededError(error)) {
+          markFirestoreQuotaExhausted();
+          return { ...item, id: docId };
+        }
         handleFirestoreError(error, OperationType.WRITE, path);
       }
     },
 
     async updatePartial(id: string, fullNextItem: TUI): Promise<void> {
+      if (isFirestoreQuotaExhausted()) return;
       const validId = ensureValidDocumentId(id);
       const path = `${collectionName}/${validId}`;
       const ownerId = getAuthenticatedOwnerId();
@@ -872,16 +893,25 @@ function createCollectionService<TUI extends { id: string }>(options: {
           updatedAt: serverTimestamp(),
         } as DocumentData);
       } catch (error) {
+        if (isFirestoreQuotaExceededError(error)) {
+          markFirestoreQuotaExhausted();
+          return;
+        }
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
     },
 
     async delete(id: string): Promise<void> {
+      if (isFirestoreQuotaExhausted()) return;
       const validId = ensureValidDocumentId(id);
       const path = `${collectionName}/${validId}`;
       try {
         await deleteDoc(doc(db, collectionName, validId));
       } catch (error) {
+        if (isFirestoreQuotaExceededError(error)) {
+          markFirestoreQuotaExhausted();
+          return;
+        }
         handleFirestoreError(error, OperationType.DELETE, path);
       }
     },
@@ -899,7 +929,7 @@ function createCollectionService<TUI extends { id: string }>(options: {
           snapshotUnsub();
           snapshotUnsub = null;
         }
-        if (disposed || !currentUser) return;
+        if (disposed || !currentUser || isFirestoreQuotaExhausted()) return;
 
         const q = createTenantQuery(collectionName, extraConstraints);
         snapshotUnsub = onSnapshot(
@@ -909,6 +939,14 @@ function createCollectionService<TUI extends { id: string }>(options: {
           },
           (error) => {
             if (onErrorCallback) onErrorCallback(error);
+            if (isFirestoreQuotaExceededError(error)) {
+              markFirestoreQuotaExhausted();
+              if (snapshotUnsub) {
+                snapshotUnsub();
+                snapshotUnsub = null;
+              }
+              return;
+            }
             handleFirestoreError(error, OperationType.LIST, collectionName);
           }
         );
@@ -925,9 +963,9 @@ function createCollectionService<TUI extends { id: string }>(options: {
     },
 
     async seedIfEmpty(initialItems: TUI[]): Promise<boolean> {
-      if (!auth.currentUser || initialItems.length === 0) return false;
+      if (!auth.currentUser || initialItems.length === 0 || isFirestoreQuotaExhausted()) return false;
       try {
-        const existingSnap = await getDocs(createTenantQuery(collectionName));
+        const existingSnap = await getDocs(createTenantQuery(collectionName, [limit(1)]));
         if (!existingSnap.empty) {
           return false;
         }
@@ -950,6 +988,10 @@ function createCollectionService<TUI extends { id: string }>(options: {
         await batch.commit();
         return true;
       } catch (error) {
+        if (isFirestoreQuotaExceededError(error)) {
+          markFirestoreQuotaExhausted();
+          return false;
+        }
         handleFirestoreError(error, OperationType.WRITE, `${collectionName}/seedIfEmpty`);
       }
     },
@@ -1101,44 +1143,71 @@ export async function saveSporpuanRulesToFirestore(rulesList: Record<string, unk
 }
 
 let operationalSeedInFlight: Promise<void> | null = null;
+const opsSeededSessionUids = new Set<string>();
+const OPS_SEED_STORAGE_PREFIX = 'sportsfly_ops_seeded_v2_';
 
 export async function seedAllOperationalCollectionsIfEmpty(): Promise<void> {
-  if (!auth.currentUser) return;
+  if (!auth.currentUser || isFirestoreQuotaExhausted()) return;
+  const rawUid = auth.currentUser.uid;
+  if (opsSeededSessionUids.has(rawUid)) return;
+  try {
+    if (typeof window !== 'undefined' && localStorage.getItem(`${OPS_SEED_STORAGE_PREFIX}${rawUid}`) === '1') {
+      opsSeededSessionUids.add(rawUid);
+      return;
+    }
+  } catch {}
+
   if (operationalSeedInFlight) {
     return operationalSeedInFlight;
   }
-  const uid = ensureValidDocumentId(auth.currentUser.uid);
+  const uid = ensureValidDocumentId(rawUid);
 
-  const tasks: Promise<unknown>[] = [
-    muhasebeKategorilerService.seedIfEmpty(INITIAL_KATEGORILER),
-    muhasebeHareketlerService.seedIfEmpty(INITIAL_GELIR_GIDER),
-    odemePlanlariService.seedIfEmpty(INITIAL_ODEME_PLANI),
-    anketlerService.seedIfEmpty(INITIAL_ANKETLER),
-    destekTalepleriService.seedIfEmpty(INITIAL_SUPPORT_TICKETS_FULL),
-    subelerService.seedIfEmpty(INITIAL_SUBELER),
-    onKayitlarService.seedIfEmpty(INITIAL_ON_KAYITLAR),
-    antrenmanlarService.seedIfEmpty(INITIAL_ANTRENMANLAR),
-    yoneticilerService.seedIfEmpty(INITIAL_YONETICILER),
-    egitimPlanlariService.seedIfEmpty(TEMPLATE_TRAINING_PLANS.slice(0, 12)),
-    clubSettingsService.seedIfEmpty([
-      {
-        id: `yoklama_automation_config_${uid}`.slice(0, 128),
-        settingKey: 'yoklama_automation_config',
-        config: DEFAULT_AUTOMATION_CONFIG as unknown as Record<string, unknown>,
-      },
-      {
-        id: `active_sube_id_${uid}`.slice(0, 128),
-        settingKey: 'active_sube_id',
-        activeValue: 'all',
-      },
-    ]),
+  const taskRunners: Array<() => Promise<unknown>> = [
+    () => muhasebeKategorilerService.seedIfEmpty(INITIAL_KATEGORILER),
+    () => muhasebeHareketlerService.seedIfEmpty(INITIAL_GELIR_GIDER),
+    () => odemePlanlariService.seedIfEmpty(INITIAL_ODEME_PLANI),
+    () => anketlerService.seedIfEmpty(INITIAL_ANKETLER),
+    () => destekTalepleriService.seedIfEmpty(INITIAL_SUPPORT_TICKETS_FULL),
+    () => subelerService.seedIfEmpty(INITIAL_SUBELER),
+    () => onKayitlarService.seedIfEmpty(INITIAL_ON_KAYITLAR),
+    () => antrenmanlarService.seedIfEmpty(INITIAL_ANTRENMANLAR),
+    () => yoneticilerService.seedIfEmpty(INITIAL_YONETICILER),
+    () => egitimPlanlariService.seedIfEmpty(TEMPLATE_TRAINING_PLANS.slice(0, 12)),
+    () =>
+      clubSettingsService.seedIfEmpty([
+        {
+          id: `yoklama_automation_config_${uid}`.slice(0, 128),
+          settingKey: 'yoklama_automation_config',
+          config: DEFAULT_AUTOMATION_CONFIG as unknown as Record<string, unknown>,
+        },
+        {
+          id: `active_sube_id_${uid}`.slice(0, 128),
+          settingKey: 'active_sube_id',
+          activeValue: 'all',
+        },
+      ]),
   ];
 
-  operationalSeedInFlight = Promise.allSettled(tasks)
-    .then(() => undefined)
-    .finally(() => {
-      operationalSeedInFlight = null;
-    });
+  operationalSeedInFlight = (async () => {
+    for (const runTask of taskRunners) {
+      if (isFirestoreQuotaExhausted()) {
+        return;
+      }
+      try {
+        await runTask();
+      } catch {
+        // Non-fatal background seed error
+      }
+    }
+    if (!isFirestoreQuotaExhausted()) {
+      opsSeededSessionUids.add(rawUid);
+      try {
+        localStorage.setItem(`${OPS_SEED_STORAGE_PREFIX}${rawUid}`, '1');
+      } catch {}
+    }
+  })().finally(() => {
+    operationalSeedInFlight = null;
+  });
 
   return operationalSeedInFlight;
 }

@@ -9,7 +9,12 @@ import {
   onSnapshot,
   serverTimestamp,
 } from 'firebase/firestore';
-import { db } from '../firebase';
+import {
+  db,
+  isFirestoreQuotaExhausted,
+  isFirestoreQuotaExceededError,
+  markFirestoreQuotaExhausted,
+} from '../firebase';
 import { getStoredUserProfile, saveStoredUserProfile } from '../data/userProfile';
 import { resolveApiUrl } from '../utils/mobileBridge';
 
@@ -147,6 +152,9 @@ export function getEmailDocId(email: string): string {
  * Fetches all registered users from Firestore and synchronizes with local storage
  */
 export async function fetchRegisteredUsersFromFirestore(): Promise<RegisteredUser[]> {
+  if (isFirestoreQuotaExhausted()) {
+    return getStoredRegisteredUsers();
+  }
   try {
     const colRef = collection(db, 'registered_users');
     const snapshot = await getDocs(colRef);
@@ -192,7 +200,11 @@ export async function fetchRegisteredUsersFromFirestore(): Promise<RegisteredUse
       return merged;
     }
   } catch (err) {
-    console.warn('[RegisteredUsers] fetch from Firestore warning:', err);
+    if (isFirestoreQuotaExceededError(err)) {
+      markFirestoreQuotaExhausted();
+    } else {
+      console.warn('[RegisteredUsers] fetch from Firestore warning:', err);
+    }
   }
 
   return getStoredRegisteredUsers();
@@ -668,55 +680,65 @@ export function subscribeToRegisteredUsers(callback: (users: RegisteredUser[]) =
 
   // 3. Firestore Realtime onSnapshot listener
   let unsubFirestore: (() => void) | null = null;
-  try {
-    const colRef = collection(db, 'registered_users');
-    unsubFirestore = onSnapshot(
-      colRef,
-      (snap) => {
-        const remoteUsers: RegisteredUser[] = [];
-        snap.forEach((d) => {
-          const data = d.data();
-          if (data && data.email) {
-            remoteUsers.push({
-              id: d.id,
-              email: normalizeEmail(data.email),
-              password: data.password || '',
-              clubName: data.clubName || 'Spor Kulübü',
-              managerName: data.managerName || 'Kulüp Yetkilisi',
-              phone: data.phone || '',
-              city: data.city || 'İstanbul',
-              district: data.district || '',
-              branches: data.branches || ['Basketbol'],
-              role: data.role || 'Kulüp Yöneticisi',
-              status: data.status || 'onay_bekliyor',
-              selectedPlan: data.selectedPlan || 'Kulüp & Akademi',
-              createdAt: typeof data.createdAt === 'string' ? data.createdAt : new Date().toISOString(),
-              approvedAt: data.approvedAt,
-              approvedBy: data.approvedBy,
-              rejectionReason: data.rejectionReason,
-              lastLoginAt: data.lastLoginAt,
-              authProvider: data.authProvider || 'email_password',
-              notes: data.notes || '',
-            });
-          }
-        });
+  if (!isFirestoreQuotaExhausted()) {
+    try {
+      const colRef = collection(db, 'registered_users');
+      unsubFirestore = onSnapshot(
+        colRef,
+        (snap) => {
+          const remoteUsers: RegisteredUser[] = [];
+          snap.forEach((d) => {
+            const data = d.data();
+            if (data && data.email) {
+              remoteUsers.push({
+                id: d.id,
+                email: normalizeEmail(data.email),
+                password: data.password || '',
+                clubName: data.clubName || 'Spor Kulübü',
+                managerName: data.managerName || 'Kulüp Yetkilisi',
+                phone: data.phone || '',
+                city: data.city || 'İstanbul',
+                district: data.district || '',
+                branches: data.branches || ['Basketbol'],
+                role: data.role || 'Kulüp Yöneticisi',
+                status: data.status || 'onay_bekliyor',
+                selectedPlan: data.selectedPlan || 'Kulüp & Akademi',
+                createdAt: typeof data.createdAt === 'string' ? data.createdAt : new Date().toISOString(),
+                approvedAt: data.approvedAt,
+                approvedBy: data.approvedBy,
+                rejectionReason: data.rejectionReason,
+                lastLoginAt: data.lastLoginAt,
+                authProvider: data.authProvider || 'email_password',
+                notes: data.notes || '',
+              });
+            }
+          });
 
-        if (remoteUsers.length > 0) {
-          const local = getStoredRegisteredUsers();
-          const map = new Map<string, RegisteredUser>();
-          local.forEach((u) => map.set(normalizeEmail(u.email), u));
-          remoteUsers.forEach((u) => map.set(normalizeEmail(u.email), u));
-          const merged = Array.from(map.values());
-          saveStoredRegisteredUsers(merged);
-          callback(merged);
+          if (remoteUsers.length > 0) {
+            const local = getStoredRegisteredUsers();
+            const map = new Map<string, RegisteredUser>();
+            local.forEach((u) => map.set(normalizeEmail(u.email), u));
+            remoteUsers.forEach((u) => map.set(normalizeEmail(u.email), u));
+            const merged = Array.from(map.values());
+            saveStoredRegisteredUsers(merged);
+            callback(merged);
+          }
+        },
+        (err) => {
+          if (isFirestoreQuotaExceededError(err)) {
+            markFirestoreQuotaExhausted();
+            if (unsubFirestore) {
+              unsubFirestore();
+              unsubFirestore = null;
+            }
+            return;
+          }
+          console.warn('[RegisteredUsers] onSnapshot warning:', err);
         }
-      },
-      (err) => {
-        console.warn('[RegisteredUsers] onSnapshot warning:', err);
-      }
-    );
-  } catch (err) {
-    console.warn('[RegisteredUsers] onSnapshot setup error:', err);
+      );
+    } catch (err) {
+      console.warn('[RegisteredUsers] onSnapshot setup error:', err);
+    }
   }
 
   return () => {

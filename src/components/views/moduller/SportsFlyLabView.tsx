@@ -2091,6 +2091,25 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
     );
   };
 
+  const waitForLabReportDomReady = async (targetReportId: string, isFirst: boolean) => {
+    const maxFrames = isFirst ? 45 : 25;
+    for (let f = 0; f < maxFrames; f++) {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const p1 = document.getElementById('sportsfly-lab-page-1');
+      const bm = document.getElementById('sportsfly-lab-page-bodymap');
+      if (
+        p1?.getAttribute('data-report-id') === targetReportId ||
+        bm?.getAttribute('data-report-id') === targetReportId
+      ) {
+        break;
+      }
+    }
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    if (isFirst) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 40));
+    }
+  };
+
   const handleExportArchiveBatchPDF = async (
     items: SportsFlyLabArchivedReport[],
     exportMode: 'combined' | 'separate',
@@ -2168,21 +2187,23 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
         for (let i = 0; i < preparedList.length; i++) {
           const entry = preparedList[i];
           setSelectedReportId(entry.renderReport.id);
-          setSchoolBranding((prev) => ({
-            ...prev,
-            schoolName: entry.schoolName,
-            logoDataUrl: entry.renderReport.clubLogoUrl || prevSchoolBranding.logoDataUrl,
-          }));
+          setSchoolBranding((prev) => {
+            const nextLogo = entry.renderReport.clubLogoUrl || prevSchoolBranding.logoDataUrl;
+            if (prev.schoolName === entry.schoolName && prev.logoDataUrl === nextLogo) {
+              return prev;
+            }
+            return {
+              ...prev,
+              schoolName: entry.schoolName,
+              logoDataUrl: nextLogo,
+            };
+          });
           setBatchPdfStatusText(
             `Arşiv ${i + 1}/${preparedList.length}: ${entry.renderReport.athleteName} (${entry.schoolName}) karnesi hazırlanıyor...`
           );
-          await new Promise((r) => setTimeout(r, i === 0 ? 550 : 420));
+          await waitForLabReportDomReady(entry.renderReport.id, i === 0);
           const activePageIds = candidatePageIds.filter((id) => document.getElementById(id) !== null);
-          await combinedBuilder.appendReportPages(activePageIds, (pageIdx, totalPages) => {
-            setBatchPdfStatusText(
-              `Arşiv Birleşik PDF — Sporcu ${i + 1}/${preparedList.length} (${entry.renderReport.athleteName}) · Sayfa ${pageIdx}/${totalPages}`
-            );
-          });
+          await combinedBuilder.appendReportPages(activePageIds);
         }
         const fileName = `SportsFly_Lab_Arsiv_${preparedList.length}_Karne_${safeLabel || 'Toplu'}.pdf`;
         combinedBuilder.save(fileName);
@@ -2195,18 +2216,29 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
             athleteName: entry.renderReport.athleteName,
             onBeforeCapture: async () => {
               setSelectedReportId(entry.renderReport.id);
-              setSchoolBranding((prev) => ({
-                ...prev,
-                schoolName: entry.schoolName,
-                logoDataUrl: entry.renderReport.clubLogoUrl || prevSchoolBranding.logoDataUrl,
-              }));
-              await new Promise((r) => setTimeout(r, i === 0 ? 550 : 420));
+              setBatchPdfStatusText(
+                `Arşiv ZIP — Sporcu ${i + 1}/${preparedList.length}: ${entry.renderReport.athleteName} PDF hazırlanıyor...`
+              );
+              setSchoolBranding((prev) => {
+                const nextLogo = entry.renderReport.clubLogoUrl || prevSchoolBranding.logoDataUrl;
+                if (prev.schoolName === entry.schoolName && prev.logoDataUrl === nextLogo) {
+                  return prev;
+                }
+                return {
+                  ...prev,
+                  schoolName: entry.schoolName,
+                  logoDataUrl: nextLogo,
+                };
+              });
+              await waitForLabReportDomReady(entry.renderReport.id, i === 0);
             },
             pageIds: () => candidatePageIds.filter((id) => document.getElementById(id) !== null),
           })),
           zipFileName,
-          onProgress: (_curr, _total, _name, status) => {
-            setBatchPdfStatusText(`Arşiv ZIP — ${status}`);
+          onProgress: (_curr, _total, name, status) => {
+            if (name === 'Tamamlanıyor') {
+              setBatchPdfStatusText(`Arşiv ZIP — ${status}`);
+            }
           },
         });
 
@@ -3625,7 +3657,9 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
     );
     const mergedReports = [...brandedBatch, ...existingWithoutBatch];
     setReports(mergedReports);
-    saveStoredLabReports(mergedReports);
+    if (mergedReports.length <= 25) {
+      saveStoredLabReports(mergedReports);
+    }
     setViewMode('all');
     setPdfZoom(100);
 
@@ -3646,13 +3680,9 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
           setBatchPdfStatusText(
             `Sporcu ${i + 1}/${brandedBatch.length}: ${athlete.athleteName} karnesi hazırlanıyor...`
           );
-          await new Promise((r) => setTimeout(r, 420));
+          await waitForLabReportDomReady(athlete.id, i === 0);
           const activePageIds = candidatePageIds.filter((id) => document.getElementById(id) !== null);
-          await combinedBuilder.appendReportPages(activePageIds, (pageIdx, totalPages) => {
-            setBatchPdfStatusText(
-              `Birleşik PDF Oluşturuluyor — Sporcu ${i + 1}/${brandedBatch.length} (${athlete.athleteName}) · Sayfa ${pageIdx}/${totalPages}`
-            );
-          });
+          await combinedBuilder.appendReportPages(activePageIds);
         }
         const safeGroup = (batchGroupTitle || 'Toplu_Sporcu_Karneleri')
           .replace(/\s+/g, '_')
@@ -3669,13 +3699,18 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
             athleteName: athlete.athleteName,
             onBeforeCapture: async () => {
               setSelectedReportId(athlete.id);
-              await new Promise((r) => setTimeout(r, i === 0 ? 500 : 400));
+              setBatchPdfStatusText(
+                `Sporcu ${i + 1}/${brandedBatch.length}: ${athlete.athleteName} PDF hazırlanıyor...`
+              );
+              await waitForLabReportDomReady(athlete.id, i === 0);
             },
             pageIds: () => candidatePageIds.filter((id) => document.getElementById(id) !== null),
           })),
           zipFileName,
-          onProgress: (_curr, _total, _name, status) => {
-            setBatchPdfStatusText(status);
+          onProgress: (_curr, _total, name, status) => {
+            if (name === 'Tamamlanıyor') {
+              setBatchPdfStatusText(status);
+            }
           },
         });
 
@@ -4969,6 +5004,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
     return (
       <div
         id="sportsfly-lab-page-bodymap"
+        data-report-id={currentReport.id}
         className={`a4-print-page relative overflow-hidden min-h-[1460px] flex flex-col justify-between rounded-xl p-8 sm:p-12 shadow-xs print:shadow-none ${activeTemplate.pageFrameClass}`}
       >
         {/* TOP: Institutional Header + Measured Biometric Telemetry Ribbon */}
@@ -6717,6 +6753,7 @@ export const SportsFlyLabView: React.FC<SportsFlyLabViewProps> = ({ onToast, onL
     return (
       <div
         id="sportsfly-lab-page-1"
+        data-report-id={currentReport.id}
         className={`a4-print-page relative overflow-hidden min-h-[1460px] flex flex-col justify-between rounded-xl p-8 sm:p-12 shadow-xs print:shadow-none ${activeTemplate.pageFrameClass}`}
       >
         <div>

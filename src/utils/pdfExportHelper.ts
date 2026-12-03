@@ -1,6 +1,47 @@
 import { jsPDF } from 'jspdf';
-import { toCanvas } from 'html-to-image';
+import { toCanvas, getFontEmbedCSS } from 'html-to-image';
 import JSZip from 'jszip';
+
+const inlinedImageCache = new Map<string, string>();
+let cachedFontEmbedCSSValue: string | null = null;
+let fontsReadyAwaited = false;
+
+async function ensureDocumentFontsReadyOnce(): Promise<void> {
+  if (fontsReadyAwaited) return;
+  fontsReadyAwaited = true;
+  try {
+    await (document as any).fonts.ready;
+  } catch {
+    // Proceed even if font readiness detection fails
+  }
+}
+
+export async function getCachedPdfFontEmbedCSS(
+  sampleEl?: HTMLElement | null
+): Promise<string | undefined> {
+  if (cachedFontEmbedCSSValue !== null) {
+    return cachedFontEmbedCSSValue || undefined;
+  }
+  if (!sampleEl) return undefined;
+  try {
+    await ensureDocumentFontsReadyOnce();
+    const css = await getFontEmbedCSS(sampleEl, { cacheBust: false });
+    cachedFontEmbedCSSValue = css || '';
+    return cachedFontEmbedCSSValue || undefined;
+  } catch {
+    cachedFontEmbedCSSValue = '';
+    return undefined;
+  }
+}
+
+function cacheImageDataUrl(src: string, dataUrl: string): void {
+  if (!src || !dataUrl) return;
+  if (inlinedImageCache.size >= 80) {
+    const firstKey = inlinedImageCache.keys().next().value;
+    if (firstKey) inlinedImageCache.delete(firstKey);
+  }
+  inlinedImageCache.set(src, dataUrl);
+}
 
 /**
  * Converts an HTMLImageElement's source to a safe Base64 data URL so that
@@ -9,6 +50,13 @@ import JSZip from 'jszip';
 async function inlineImageAsDataUrl(img: HTMLImageElement): Promise<void> {
   const src = img.getAttribute('src') || img.src || '';
   if (!src || src.startsWith('data:')) {
+    return;
+  }
+
+  const cached = inlinedImageCache.get(src);
+  if (cached) {
+    img.src = cached;
+    img.removeAttribute('srcset');
     return;
   }
 
@@ -23,6 +71,7 @@ async function inlineImageAsDataUrl(img: HTMLImageElement): Promise<void> {
       reader.onerror = reject;
       reader.readAsDataURL(blob);
     });
+    cacheImageDataUrl(src, dataUrl);
     img.src = dataUrl;
     img.removeAttribute('srcset');
   } catch {
@@ -35,8 +84,13 @@ async function inlineImageAsDataUrl(img: HTMLImageElement): Promise<void> {
         const ctx = c.getContext('2d');
         if (ctx) {
           ctx.drawImage(img, 0, 0);
-          img.src = c.toDataURL('image/png');
+          const dataUrl = c.toDataURL('image/png');
+          cacheImageDataUrl(src, dataUrl);
+          img.src = dataUrl;
+          img.removeAttribute('srcset');
         }
+        c.width = 0;
+        c.height = 0;
       }
     } catch {
       // Ignore if cross-origin tainted
@@ -52,7 +106,8 @@ async function inlineImageAsDataUrl(img: HTMLImageElement): Promise<void> {
 async function prepareCloneForPdfCapture(
   sourceEl: HTMLElement,
   stageWidthPx: number = 1120,
-  enforceFullA4Height: boolean = false
+  enforceFullA4Height: boolean = false,
+  fastMode: boolean = false
 ): Promise<{
   stageWrapper: HTMLDivElement;
   clonedRoot: HTMLElement;
@@ -140,16 +195,14 @@ async function prepareCloneForPdfCapture(
   stageWrapper.appendChild(clonedRoot);
   document.body.appendChild(stageWrapper);
 
-  // Wait for fonts to be ready and layout to settle
-  try {
-    await (document as any).fonts.ready;
-  } catch {
-    // Proceed even if font readiness detection fails
-  }
+  await ensureDocumentFontsReadyOnce();
 
-  // Wait two frames for browser layout of the stage to stabilize
-  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-  await new Promise((r) => setTimeout(r, 80));
+  if (fastMode) {
+    await new Promise((r) => requestAnimationFrame(r));
+  } else {
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await new Promise((r) => setTimeout(r, 80));
+  }
 
   // If a single A4 page's content is taller than 1120 * 1.414, smoothly widen the stage (up to 1360px)
   // so tables/cards breathe horizontally and fit closer to exact 210:297 A4 proportions without shrinking!
@@ -166,19 +219,27 @@ async function prepareCloneForPdfCapture(
       clonedRoot.style.maxWidth = `${activeWidthPx}px`;
       clonedRoot.style.minHeight = `${targetA4HeightPx}px`;
       clonedRoot.style.padding = '26px 30px';
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await new Promise((r) => requestAnimationFrame(r));
     }
   }
 
-  // Inline all images cleanly without corrupting data: URLs
+  // Inline all images cleanly without corrupting data: URLs (using cache for repeated logos)
   const sourceImages = Array.from(sourceEl.querySelectorAll('img'));
   const clonedImages = Array.from(clonedRoot.querySelectorAll('img'));
 
   for (let i = 0; i < clonedImages.length; i++) {
     const clonedImg = clonedImages[i];
     const sourceImg = sourceImages[i];
+    const rawSrc = clonedImg.getAttribute('src') || clonedImg.src || '';
 
-    if (clonedImg.src && clonedImg.src.startsWith('data:')) {
+    if (!rawSrc || rawSrc.startsWith('data:')) {
+      continue;
+    }
+
+    const cachedDataUrl = inlinedImageCache.get(rawSrc);
+    if (cachedDataUrl) {
+      clonedImg.src = cachedDataUrl;
+      clonedImg.removeAttribute('srcset');
       continue;
     }
 
@@ -191,10 +252,14 @@ async function prepareCloneForPdfCapture(
         const ctx = c.getContext('2d');
         if (ctx) {
           ctx.drawImage(sourceImg, 0, 0);
-          clonedImg.src = c.toDataURL('image/png');
+          const dataUrl = c.toDataURL('image/png');
+          cacheImageDataUrl(rawSrc, dataUrl);
+          clonedImg.src = dataUrl;
           clonedImg.removeAttribute('srcset');
           inlined = true;
         }
+        c.width = 0;
+        c.height = 0;
       } catch {
         // Ignore canvas CORS taint
       }
@@ -234,10 +299,17 @@ async function prepareCloneForPdfCapture(
   for (let i = 0; i < clonedTexts.length; i++) {
     const cText = clonedTexts[i] as SVGTextElement;
     const sText = sourceTexts[i] as SVGTextElement;
-    if (sText) {
+    const existingFill = cText.getAttribute('fill');
+    const needsComputedStyle =
+      !existingFill ||
+      existingFill === 'currentColor' ||
+      !cText.getAttribute('font-size') ||
+      !cText.getAttribute('font-weight') ||
+      !cText.getAttribute('font-family');
+    if (sText && needsComputedStyle) {
       try {
         const comp = window.getComputedStyle(sText);
-        if (comp.fill && comp.fill !== 'none' && (!cText.getAttribute('fill') || cText.getAttribute('fill') === 'currentColor')) {
+        if (comp.fill && comp.fill !== 'none' && (!existingFill || existingFill === 'currentColor')) {
           cText.setAttribute('fill', comp.fill);
         }
         if (!cText.getAttribute('font-size') && comp.fontSize) {
@@ -269,12 +341,17 @@ async function prepareCloneForPdfCapture(
     }
   }
 
-  await new Promise((r) => requestAnimationFrame(r));
+  if (!fastMode) {
+    await new Promise((r) => requestAnimationFrame(r));
+  }
 
   const naturalHeight = clonedRoot.scrollHeight;
   const finalHeight = enforceFullA4Height ? Math.max(targetA4HeightPx, naturalHeight) : naturalHeight;
   clonedRoot.style.height = `${finalHeight}px`;
-  await new Promise((r) => requestAnimationFrame(r));
+
+  if (!fastMode) {
+    await new Promise((r) => requestAnimationFrame(r));
+  }
 
   const rect = clonedRoot.getBoundingClientRect();
   const captureWidth = Math.ceil(rect.width || activeWidthPx);
@@ -306,33 +383,43 @@ export async function captureElementToCleanCanvas(
   sourceEl: HTMLElement,
   stageWidthPx: number = 1120,
   enforceFullA4Height: boolean = false,
-  pixelRatio: number = 2.5
+  pixelRatio: number = 2.5,
+  options?: {
+    fastMode?: boolean;
+    cachedFontEmbedCSS?: string;
+    collectBreakPoints?: boolean;
+  }
 ): Promise<{
   canvas: HTMLCanvasElement;
   clonedRootHeight: number;
   blockBreakYsPx: number[];
   linkRects: PdfLinkAnnotationRect[];
 }> {
+  const fastMode = Boolean(options?.fastMode);
+  const collectBreakPoints = options?.collectBreakPoints ?? !enforceFullA4Height;
   const { stageWrapper, clonedRoot, captureWidth, captureHeight, effectiveStageWidthPx } =
-    await prepareCloneForPdfCapture(sourceEl, stageWidthPx, enforceFullA4Height);
+    await prepareCloneForPdfCapture(sourceEl, stageWidthPx, enforceFullA4Height, fastMode);
 
   try {
     const rootRect = clonedRoot.getBoundingClientRect();
     const rootTop = rootRect.top;
-    const candidateBreakNodes = Array.from(
-      clonedRoot.querySelectorAll(
-        '.a4-avoid-break, .rounded-2xl, .rounded-xl, tr, .border-b, .grid > div'
-      )
-    );
-    const breakSet = new Set<number>();
-    candidateBreakNodes.forEach((node) => {
-      const r = node.getBoundingClientRect();
-      const relBottom = Math.round((r.bottom - rootTop) * pixelRatio);
-      if (relBottom > 100 && relBottom < captureHeight * pixelRatio - 40) {
-        breakSet.add(relBottom);
-      }
-    });
-    const blockBreakYsPx = Array.from(breakSet).sort((a, b) => a - b);
+    let blockBreakYsPx: number[] = [];
+    if (collectBreakPoints) {
+      const candidateBreakNodes = Array.from(
+        clonedRoot.querySelectorAll(
+          '.a4-avoid-break, .rounded-2xl, .rounded-xl, tr, .border-b, .grid > div'
+        )
+      );
+      const breakSet = new Set<number>();
+      candidateBreakNodes.forEach((node) => {
+        const r = node.getBoundingClientRect();
+        const relBottom = Math.round((r.bottom - rootTop) * pixelRatio);
+        if (relBottom > 100 && relBottom < captureHeight * pixelRatio - 40) {
+          breakSet.add(relBottom);
+        }
+      });
+      blockBreakYsPx = Array.from(breakSet).sort((a, b) => a - b);
+    }
 
     // Collect clickable external links (<a href> and [data-pdf-link]) in DOM coordinates relative to clonedRoot
     const linkElements = Array.from(
@@ -357,6 +444,9 @@ export async function captureElementToCleanCanvas(
       });
     });
 
+    const resolvedFontCss =
+      options?.cachedFontEmbedCSS ?? (await getCachedPdfFontEmbedCSS(clonedRoot));
+
     let canvas: HTMLCanvasElement | null = null;
 
     // Strategy 1: html-to-image (SVG foreignObject) - High fidelity for modern CSS
@@ -368,8 +458,9 @@ export async function captureElementToCleanCanvas(
         canvasHeight: Math.round(captureHeight * pixelRatio),
         pixelRatio,
         backgroundColor: '#ffffff',
-        cacheBust: true,
+        cacheBust: false,
         skipFonts: false,
+        ...(resolvedFontCss ? { fontEmbedCSS: resolvedFontCss } : {}),
         style: {
           width: `${captureWidth}px`,
           height: `${captureHeight}px`,
@@ -726,9 +817,15 @@ export async function exportContainerToSmartA4Pdf(options: {
  * Builder class for generating a single combined multi-athlete A4 PDF
  * where each athlete's report pages are captured and appended sequentially.
  */
+/**
+ * Builder class for generating a single combined multi-athlete A4 PDF
+ * where each athlete's report pages are captured concurrently and encoded as crisp RGB JPEG
+ * to prevent memory exhaustion on large batches.
+ */
 export class BatchA4PdfBuilder {
   private pdf: jsPDF;
   private addedPages: number = 0;
+  private cachedFontCss: string | undefined;
 
   constructor() {
     this.pdf = new jsPDF({
@@ -743,30 +840,50 @@ export class BatchA4PdfBuilder {
     pageIds: string[],
     onPageProgress?: (pageIndex: number, totalPages: number) => void
   ): Promise<void> {
-    for (let i = 0; i < pageIds.length; i++) {
-      if (onPageProgress) {
-        onPageProgress(i + 1, pageIds.length);
-      }
+    const validPairs = pageIds
+      .map((id) => ({ id, el: document.getElementById(id) }))
+      .filter((pair): pair is { id: string; el: HTMLElement } => Boolean(pair.el));
 
-      const pageId = pageIds[i];
-      const pageEl = document.getElementById(pageId);
-      if (!pageEl) {
-        console.warn(`[Batch PDF] Element with id "${pageId}" not found, skipping.`);
-        continue;
-      }
+    if (validPairs.length === 0) return;
 
-      try {
-        const { canvas, blockBreakYsPx, linkRects } = await captureElementToCleanCanvas(pageEl, 1120, true, 2.0);
-        this.addedPages += appendCanvasToA4Pdf(
+    if (!this.cachedFontCss) {
+      this.cachedFontCss = await getCachedPdfFontEmbedCSS(validPairs[0].el);
+    }
+
+    const CONCURRENCY = 2;
+    for (let start = 0; start < validPairs.length; start += CONCURRENCY) {
+      const batchSlice = validPairs.slice(start, start + CONCURRENCY);
+      const captured = await Promise.all(
+        batchSlice.map(async (pair, offset) => {
+          if (onPageProgress) {
+            onPageProgress(start + offset + 1, validPairs.length);
+          }
+          try {
+            return await captureElementToCleanCanvas(pair.el, 1120, true, 1.5, {
+              fastMode: true,
+              cachedFontEmbedCSS: this.cachedFontCss,
+              collectBreakPoints: false,
+            });
+          } catch (pageErr) {
+            console.error(`[Batch PDF] Error capturing page "${pair.id}":`, pageErr);
+            return null;
+          }
+        })
+      );
+
+      for (const item of captured) {
+        if (!item) continue;
+        this.addedPages += appendCanvasToMobileA4Pdf(
           this.pdf,
-          canvas,
-          blockBreakYsPx,
+          item.canvas,
+          item.blockBreakYsPx,
           this.addedPages > 0,
           true,
-          linkRects
+          0.85,
+          item.linkRects
         );
-      } catch (pageErr) {
-        console.error(`[Batch PDF] Error capturing page "${pageId}":`, pageErr);
+        item.canvas.width = 0;
+        item.canvas.height = 0;
       }
     }
   }
@@ -779,19 +896,25 @@ export class BatchA4PdfBuilder {
 }
 
 /**
- * Triggers a native browser download for a Blob.
+ * Triggers a native browser download for a Blob with generous URL revoke timing
+ * so large ZIP archives never truncate mid-download.
  */
 export function downloadBlob(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = fileName;
+  a.style.display = 'none';
   document.body.appendChild(a);
   a.click();
   setTimeout(() => {
-    document.body.removeChild(a);
+    if (a.parentNode) {
+      a.parentNode.removeChild(a);
+    }
+  }, 1500);
+  setTimeout(() => {
     URL.revokeObjectURL(url);
-  }, 400);
+  }, 60_000);
 }
 
 /**
@@ -799,19 +922,35 @@ export function downloadBlob(blob: Blob, fileName: string): void {
  */
 export async function exportPageElementToJpegBlob(
   element: HTMLElement,
-  quality: number = 0.95
+  quality: number = 0.95,
+  options?: { fastMode?: boolean; cachedFontEmbedCSS?: string; pixelRatio?: number }
 ): Promise<Blob> {
-  const { canvas } = await captureElementToCleanCanvas(element, 1120, false, 2.5);
-  return new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => {
-        if (blob) resolve(blob);
-        else reject(new Error('JPEG görseli oluşturulamadı'));
-      },
-      'image/jpeg',
-      quality
-    );
-  });
+  const { canvas } = await captureElementToCleanCanvas(
+    element,
+    1120,
+    false,
+    options?.pixelRatio ?? 2.2,
+    {
+      fastMode: options?.fastMode ?? false,
+      cachedFontEmbedCSS: options?.cachedFontEmbedCSS,
+      collectBreakPoints: false,
+    }
+  );
+  try {
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (blob) => {
+          if (blob) resolve(blob);
+          else reject(new Error('JPEG görseli oluşturulamadı'));
+        },
+        'image/jpeg',
+        quality
+      );
+    });
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 }
 
 /**
@@ -839,26 +978,49 @@ export async function downloadPagesAsJpegZip(options: {
   onProgress?: (current: number, total: number, pageTitle: string) => void;
   quality?: number;
 }): Promise<void> {
-  const { pages, zipFileName, onProgress, quality = 0.95 } = options;
+  const { pages, zipFileName, onProgress, quality = 0.92 } = options;
   const zip = new JSZip();
   let capturedCount = 0;
 
-  for (let i = 0; i < pages.length; i++) {
-    const p = pages[i];
+  const validPages = pages
+    .map((p, idx) => ({ p, idx, el: document.getElementById(p.elementId) }))
+    .filter((item): item is { p: typeof pages[number]; idx: number; el: HTMLElement } => Boolean(item.el));
+
+  if (validPages.length === 0) {
+    throw new Error('Hiçbir karne sayfası yakalanamadı. Lütfen sayfaların ekranda görüntülendiğinden emin olun.');
+  }
+
+  const cachedFontCss = await getCachedPdfFontEmbedCSS(validPages[0].el);
+  const CONCURRENCY = 3;
+
+  for (let start = 0; start < validPages.length; start += CONCURRENCY) {
+    const chunk = validPages.slice(start, start + CONCURRENCY);
     if (onProgress) {
-      onProgress(i + 1, pages.length, p.title || p.fileName);
+      const last = chunk[chunk.length - 1];
+      onProgress(last.idx + 1, pages.length, last.p.title || last.p.fileName);
     }
-    const el = document.getElementById(p.elementId);
-    if (!el) {
-      console.warn(`[JPEG Export] Element "${p.elementId}" not found in DOM, skipping.`);
-      continue;
-    }
-    try {
-      const blob = await exportPageElementToJpegBlob(el, quality);
-      zip.file(p.fileName, blob);
-      capturedCount++;
-    } catch (err) {
-      console.error(`[JPEG Export] Error capturing page "${p.elementId}":`, err);
+
+    const blobs = await Promise.all(
+      chunk.map(async ({ p, el }) => {
+        try {
+          const blob = await exportPageElementToJpegBlob(el, quality, {
+            fastMode: true,
+            cachedFontEmbedCSS: cachedFontCss,
+            pixelRatio: 2.0,
+          });
+          return { fileName: p.fileName, blob };
+        } catch (err) {
+          console.error(`[JPEG Export] Error capturing page "${p.elementId}":`, err);
+          return null;
+        }
+      })
+    );
+
+    for (const item of blobs) {
+      if (item) {
+        zip.file(item.fileName, item.blob);
+        capturedCount++;
+      }
     }
   }
 
@@ -868,20 +1030,39 @@ export async function downloadPagesAsJpegZip(options: {
 
   const zipBlob = await zip.generateAsync({
     type: 'blob',
-    compression: 'DEFLATE',
-    compressionOptions: { level: 6 },
+    compression: 'STORE',
   });
   downloadBlob(zipBlob, zipFileName);
 }
 
 /**
- * Generates an A4 PDF Blob from a list of report page element IDs.
+ * Generates a crisp, lightweight A4 PDF Blob/Uint8Array from a list of report page element IDs.
+ * Uses concurrent rasterization + RGB JPEG (/DCTDecode) + immediate canvas memory release so
+ * large multi-athlete ZIP exports stay fast and never crash the browser tab.
  */
-export async function generateReportPagesToPdfBlob(options: {
+export async function generateReportPagesToPdfBytes(options: {
   pageIds: string[];
   onPageProgress?: (pageIndex: number, totalPages: number) => void;
-}): Promise<Blob> {
-  const { pageIds, onPageProgress } = options;
+  cachedFontEmbedCSS?: string;
+  pixelRatio?: number;
+  jpegQuality?: number;
+}): Promise<Uint8Array> {
+  const {
+    pageIds,
+    onPageProgress,
+    cachedFontEmbedCSS,
+    pixelRatio = 1.5,
+    jpegQuality = 0.85,
+  } = options;
+
+  const validPairs = pageIds
+    .map((id) => ({ id, el: document.getElementById(id) }))
+    .filter((pair): pair is { id: string; el: HTMLElement } => Boolean(pair.el));
+
+  if (validPairs.length === 0) {
+    return new Uint8Array(0);
+  }
+
   const pdf = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -889,22 +1070,60 @@ export async function generateReportPagesToPdfBlob(options: {
     compress: true,
   });
 
+  const resolvedFontCss = cachedFontEmbedCSS ?? (await getCachedPdfFontEmbedCSS(validPairs[0].el));
   let addedPages = 0;
-  for (let i = 0; i < pageIds.length; i++) {
+
+  const CONCURRENCY = 2;
+  for (let start = 0; start < validPairs.length; start += CONCURRENCY) {
+    const batchSlice = validPairs.slice(start, start + CONCURRENCY);
     if (onPageProgress) {
-      onPageProgress(i + 1, pageIds.length);
+      onPageProgress(Math.min(validPairs.length, start + batchSlice.length), validPairs.length);
     }
-    const pageId = pageIds[i];
-    const pageEl = document.getElementById(pageId);
-    if (!pageEl) continue;
-    try {
-      const { canvas, blockBreakYsPx, linkRects } = await captureElementToCleanCanvas(pageEl, 1120, true, 2.0);
-      addedPages += appendCanvasToA4Pdf(pdf, canvas, blockBreakYsPx, addedPages > 0, true, linkRects);
-    } catch (err) {
-      console.error(`[PDF Blob] Error capturing page ${pageId}:`, err);
+
+    const captured = await Promise.all(
+      batchSlice.map(async (pair) => {
+        try {
+          return await captureElementToCleanCanvas(pair.el, 1120, true, pixelRatio, {
+            fastMode: true,
+            cachedFontEmbedCSS: resolvedFontCss,
+            collectBreakPoints: false,
+          });
+        } catch (err) {
+          console.error(`[PDF Blob] Error capturing page ${pair.id}:`, err);
+          return null;
+        }
+      })
+    );
+
+    for (const item of captured) {
+      if (!item) continue;
+      addedPages += appendCanvasToMobileA4Pdf(
+        pdf,
+        item.canvas,
+        item.blockBreakYsPx,
+        addedPages > 0,
+        true,
+        jpegQuality,
+        item.linkRects
+      );
+      item.canvas.width = 0;
+      item.canvas.height = 0;
     }
   }
-  return pdf.output('blob');
+
+  if (addedPages === 0) {
+    return new Uint8Array(0);
+  }
+
+  return new Uint8Array(pdf.output('arraybuffer'));
+}
+
+export async function generateReportPagesToPdfBlob(options: {
+  pageIds: string[];
+  onPageProgress?: (pageIndex: number, totalPages: number) => void;
+}): Promise<Blob> {
+  const bytes = await generateReportPagesToPdfBytes(options);
+  return new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
 }
 
 /**
@@ -923,6 +1142,7 @@ export async function downloadReportsAsPdfZip(options: {
   const zip = new JSZip();
   let addedCount = 0;
   const usedNames = new Map<string, number>();
+  let batchFontCss: string | undefined;
 
   for (let i = 0; i < reports.length; i++) {
     const rep = reports[i];
@@ -942,33 +1162,40 @@ export async function downloadReportsAsPdfZip(options: {
       const resolvedPageIds =
         typeof rep.pageIds === 'function' ? rep.pageIds() : rep.pageIds;
 
-      const pdfBlob = await generateReportPagesToPdfBlob({
+      if (!batchFontCss && resolvedPageIds.length > 0) {
+        const firstEl = document.getElementById(resolvedPageIds[0]);
+        if (firstEl) {
+          batchFontCss = await getCachedPdfFontEmbedCSS(firstEl);
+        }
+      }
+
+      const pdfBytes = await generateReportPagesToPdfBytes({
         pageIds: resolvedPageIds,
-        onPageProgress: (pIdx, total) => {
-          if (onProgress) {
-            onProgress(
-              i + 1,
-              reports.length,
-              rep.athleteName,
-              `${rep.athleteName} · Sayfa ${pIdx}/${total}`
-            );
-          }
-        },
+        cachedFontEmbedCSS: batchFontCss,
+        pixelRatio: 1.5,
+        jpegQuality: 0.85,
       });
 
-      const baseSafeName = (rep.athleteName || `Sporcu_${i + 1}`)
-        .replace(/[\/\\?%*:|"<>]/g, ' ')
-        .replace(/\s+/g, ' ')
-        .replace(/^\.+|\.+$/g, '')
-        .trim();
-      const prevCount = usedNames.get(baseSafeName) || 0;
-      usedNames.set(baseSafeName, prevCount + 1);
-      const pdfFileName =
-        prevCount === 0 ? `${baseSafeName}.pdf` : `${baseSafeName} (${prevCount + 1}).pdf`;
-      zip.file(pdfFileName, pdfBlob);
-      addedCount++;
+      if (pdfBytes.byteLength > 0) {
+        const baseSafeName = (rep.athleteName || `Sporcu_${i + 1}`)
+          .replace(/[\/\\?%*:|"<>]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .replace(/^\.+|\.+$/g, '')
+          .trim();
+        const prevCount = usedNames.get(baseSafeName) || 0;
+        usedNames.set(baseSafeName, prevCount + 1);
+        const pdfFileName =
+          prevCount === 0 ? `${baseSafeName}.pdf` : `${baseSafeName} (${prevCount + 1}).pdf`;
+        zip.file(pdfFileName, pdfBytes);
+        addedCount++;
+      }
     } catch (err) {
       console.error(`[PDF ZIP] Error generating PDF for ${rep.athleteName}:`, err);
+    }
+
+    // Yield briefly to event loop so UI updates and GC can run cleanly on large batches
+    if (i < reports.length - 1) {
+      await new Promise((r) => setTimeout(r, 0));
     }
   }
 
@@ -982,8 +1209,7 @@ export async function downloadReportsAsPdfZip(options: {
 
   const zipBlob = await zip.generateAsync({
     type: 'blob',
-    compression: 'DEFLATE',
-    compressionOptions: { level: 6 },
+    compression: 'STORE',
   });
   downloadBlob(zipBlob, zipFileName);
 }
@@ -1062,7 +1288,10 @@ function canvasToOpaqueJpegDataUrl(
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, opaque.width, opaque.height);
     ctx.drawImage(sourceCanvas, 0, 0);
-    return opaque.toDataURL('image/jpeg', jpegQuality);
+    const dataUrl = opaque.toDataURL('image/jpeg', jpegQuality);
+    opaque.width = 0;
+    opaque.height = 0;
+    return dataUrl;
   }
   return sourceCanvas.toDataURL('image/jpeg', jpegQuality);
 }
@@ -1094,7 +1323,7 @@ function appendCanvasToMobileA4Pdf(
       pdf.addPage();
     }
     const imgData = canvasToOpaqueJpegDataUrl(canvas, jpegQuality);
-    pdf.addImage(imgData, 'JPEG', offsetX, offsetY, renderW, renderH, undefined, 'MEDIUM');
+    pdf.addImage(imgData, 'JPEG', offsetX, offsetY, renderW, renderH, undefined, 'NONE');
     addSinglePageLinkAnnotations(pdf, linkRects, offsetX, offsetY, scale, pdfWidth, pdfHeight);
     return 1;
   }
@@ -1155,10 +1384,12 @@ function appendCanvasToMobileA4Pdf(
       if (hasExistingPages || pagesAdded > 0) {
         pdf.addPage();
       }
-      pdf.addImage(sliceImg, 'JPEG', marginMm, marginMm, usableW, sliceMmH, undefined, 'MEDIUM');
+      pdf.addImage(sliceImg, 'JPEG', marginMm, marginMm, usableW, sliceMmH, undefined, 'NONE');
       addSliceLinkAnnotations(pdf, linkRects, yOffsetPx, sliceHeightPx, marginMm, pxPerMm, usableW);
       pagesAdded++;
     }
+    pageCanvas.width = 0;
+    pageCanvas.height = 0;
 
     yOffsetPx += sliceHeightPx;
   }

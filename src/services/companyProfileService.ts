@@ -1,5 +1,10 @@
 import { doc, getDoc, setDoc, collection, getDocs, query, where, serverTimestamp } from 'firebase/firestore';
-import { db } from '../firebase';
+import {
+  db,
+  isFirestoreQuotaExhausted,
+  isFirestoreQuotaExceededError,
+  markFirestoreQuotaExhausted,
+} from '../firebase';
 import { CompanyIntegrationProfile } from '../types';
 import { getStoredUserProfile, saveStoredUserProfile } from '../data/userProfile';
 import { SPORTSFLY_LOGO_DATA_URL } from '../assets/sportsFlyLogoDataUrl';
@@ -136,10 +141,16 @@ export function saveStoredLocalCompanyProfile(profile: CompanyIntegrationProfile
  * Fetches company profile directly from Firestore.
  * Seamlessly populates local state on Vercel deployment even with clean browser storage.
  */
+const companyProfileFetchedDocs = new Set<string>();
+
 export async function fetchCompanyProfileFromFirestore(
-  docId: string = COMPANY_PROFILE_DOC_ID
+  docId: string = COMPANY_PROFILE_DOC_ID,
+  forceRefresh = false
 ): Promise<CompanyIntegrationProfile> {
   const localProf = getStoredLocalCompanyProfile();
+  if (isFirestoreQuotaExhausted() || (!forceRefresh && companyProfileFetchedDocs.has(docId))) {
+    return localProf;
+  }
   const activeAccessCode =
     localProf.accessCode ||
     (typeof window !== 'undefined'
@@ -169,9 +180,14 @@ export async function fetchCompanyProfileFromFirestore(
             logoDataUrl: logo || localProf.logoDataUrl,
           };
           saveStoredLocalCompanyProfile(merged);
+          companyProfileFetchedDocs.add(docId);
           return merged;
         }
       } catch (err) {
+        if (isFirestoreQuotaExceededError(err)) {
+          markFirestoreQuotaExhausted();
+          return localProf;
+        }
         console.warn('[CompanyProfile] Failed to query integrations by access code:', err);
       }
     }
@@ -206,9 +222,14 @@ export async function fetchCompanyProfileFromFirestore(
             logoDataUrl: logo || localProf.logoDataUrl,
           };
           saveStoredLocalCompanyProfile(merged);
+          companyProfileFetchedDocs.add(docId);
           return merged;
         }
       } catch (err) {
+        if (isFirestoreQuotaExceededError(err)) {
+          markFirestoreQuotaExhausted();
+          return localProf;
+        }
         console.warn('[CompanyProfile] Failed to query integrations by company name:', err);
       }
     }
@@ -231,6 +252,7 @@ export async function fetchCompanyProfileFromFirestore(
         logoDataUrl: logo,
       };
       saveStoredLocalCompanyProfile(merged);
+      companyProfileFetchedDocs.add(docId);
       return merged;
     }
 
@@ -251,6 +273,7 @@ export async function fetchCompanyProfileFromFirestore(
         logoDataUrl: logo,
       };
       saveStoredLocalCompanyProfile(merged);
+      companyProfileFetchedDocs.add(docId);
       return merged;
     }
 
@@ -271,14 +294,20 @@ export async function fetchCompanyProfileFromFirestore(
         logoDataUrl: logo,
       };
       saveStoredLocalCompanyProfile(merged);
+      companyProfileFetchedDocs.add(docId);
       return merged;
     }
 
     // 6. If Firestore is empty, initialize default with logo into Firestore
     await saveCompanyProfileToFirestore(DEFAULT_COMPANY_PROFILE, docId);
+    companyProfileFetchedDocs.add(docId);
     return DEFAULT_COMPANY_PROFILE;
   } catch (err) {
-    console.warn('[CompanyProfile] Firestore fetch failed, using local/default:', err);
+    if (isFirestoreQuotaExceededError(err)) {
+      markFirestoreQuotaExhausted();
+    } else {
+      console.warn('[CompanyProfile] Firestore fetch failed, using local/default:', err);
+    }
     return getStoredLocalCompanyProfile();
   }
 }
@@ -301,6 +330,10 @@ export async function saveCompanyProfileToFirestore(
   // Always save locally first for instantaneous UI reactivity
   saveStoredLocalCompanyProfile(merged);
 
+  if (isFirestoreQuotaExhausted()) {
+    return merged;
+  }
+
   try {
     const docRef = doc(db, 'company_profile', docId);
     await setDoc(
@@ -311,8 +344,13 @@ export async function saveCompanyProfileToFirestore(
       },
       { merge: true }
     );
+    companyProfileFetchedDocs.add(docId);
   } catch (err) {
-    console.error('[CompanyProfile] Error saving to Firestore company_profile:', err);
+    if (isFirestoreQuotaExceededError(err)) {
+      markFirestoreQuotaExhausted();
+    } else {
+      console.error('[CompanyProfile] Error saving to Firestore company_profile:', err);
+    }
   }
 
   return merged;

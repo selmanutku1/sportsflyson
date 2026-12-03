@@ -1,6 +1,11 @@
 import React, { useState, useMemo, useEffect, Suspense, lazy } from 'react';
 import { collection, getDocs } from 'firebase/firestore';
-import { db } from '../../firebase';
+import {
+  db,
+  isFirestoreQuotaExhausted,
+  isFirestoreQuotaExceededError,
+  markFirestoreQuotaExhausted,
+} from '../../firebase';
 import {
   Search,
   Check,
@@ -103,6 +108,7 @@ export const EntegrasyonlarView: React.FC<EntegrasyonlarViewProps> = ({
 
   // Sync defined company integration access list from Firestore
   useEffect(() => {
+    if (isFirestoreQuotaExhausted()) return;
     getDocs(collection(db, 'integrations'))
       .then((snap) => {
         if (!snap.empty) {
@@ -122,6 +128,10 @@ export const EntegrasyonlarView: React.FC<EntegrasyonlarViewProps> = ({
         }
       })
       .catch((err) => {
+        if (isFirestoreQuotaExceededError(err)) {
+          markFirestoreQuotaExhausted();
+          return;
+        }
         console.warn('[EntegrasyonlarView] Failed to sync integrations from Firestore:', err);
       });
   }, []);
